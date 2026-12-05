@@ -137,7 +137,9 @@ jobs:
   triage:
     name: Triage
     needs: resolve
-    if: needs.resolve.outputs.same-repository == 'true'
+    # `!cancelled()` stops the skipped command job, on a pull_request event, from cascading:
+    # without a status function GitHub skips every job downstream of a skipped one.
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.same-repository == 'true' }}
     runs-on: ubuntu-latest
     container:
       image: ${{ inputs.image }} # zizmor: ignore[unpinned-images]
@@ -187,7 +189,7 @@ jobs:
   review:
     name: Review
     needs: [resolve, triage]
-    if: needs.triage.outputs.skipped == ''
+    if: ${{ !cancelled() && needs.triage.result == 'success' && needs.triage.outputs.skipped == '' }}
     runs-on: ubuntu-latest
     container:
       image: ${{ inputs.image }} # zizmor: ignore[unpinned-images]
