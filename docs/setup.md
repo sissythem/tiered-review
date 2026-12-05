@@ -43,6 +43,9 @@ name: tiered-review
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # For `@tiered-review` comment commands; drop it to turn them off.
+  issue_comment:
+    types: [created]
 
 permissions: {}
 
@@ -94,3 +97,22 @@ Change `mode` in `.github/tiered-review.yml` one step at a time, watching a few 
 4. **`automerge`**: may also enable auto-merge on simple pull requests. Needs **Allow auto-merge** and the App's contents permission set to read and write.
 
 Complex pull requests are never auto-merged, in any mode.
+
+## 6. Comment commands
+
+Maintainers can steer the tool from a pull request comment whose first line starts with `@tiered-review`:
+
+| Comment                      | Effect                                                               |
+| ---------------------------- | -------------------------------------------------------------------- |
+| `@tiered-review review`      | review now, covering the changes since the last review               |
+| `@tiered-review full review` | review the whole pull request again                                  |
+| `@tiered-review pause`       | add the `tiered-review:skip` label, so later pushes are not reviewed |
+| `@tiered-review resume`      | remove that label and review                                         |
+| `@tiered-review help`        | reply with this list; so does any other word after the mention       |
+
+The `issue_comment` trigger in the caller above turns them on; nothing else changes. GitHub runs comment events from the caller on the default branch.
+
+- Only people whose association with the repository is owner, member or collaborator can command, and comments by bots are ignored.
+- The tool acknowledges a command with an 👀 reaction and replies as the App, which needs no permission beyond those in step 1.
+- The comment's text reaches the tool only through the event file, never a shell.
+- The same-repository rule still holds: for a comment, the workflow looks up the pull request's head repository and skips forks, or any pull request it cannot look up.
