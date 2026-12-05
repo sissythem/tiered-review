@@ -22,7 +22,11 @@ class ReviewState(Schema):
     base_sha: str
     tier: Tier
     reviewed: Annotated[bool, Field(description="True when an AI review ran, not triage only")]
-    patch_id: Annotated[str | None, Field(description="For incremental reviews later")] = None
+    patch_id: Annotated[
+        str | None, Field(description="`git patch-id --stable` of base...head, when known")
+    ] = None
+    # Defaulted so markers written before the field existed still parse under version 1.
+    approved: Annotated[bool, Field(description="True when that run approved")] = False
 
 
 def render_marker(state: ReviewState) -> str:

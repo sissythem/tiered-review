@@ -48,11 +48,12 @@ def build_argv(
     plugin_dir: Path,
     model: str,
     max_turns: int,
-    snapshot: PullRequestSnapshot,
-    tier: Tier,
+    request: ReviewRequest,
 ) -> tuple[str, ...]:
     """The headless Claude Code command that runs the plugin's review orchestrator."""
-    prompt = f"/tiered-review:review-pr {snapshot.base_sha} {snapshot.head_sha} {tier}"
+    snapshot = request.snapshot
+    base = request.review_base or snapshot.base_sha
+    prompt = f"/tiered-review:review-pr {base} {snapshot.head_sha} {request.tier}"
     # The tool lists take several values, so each is followed by another option.
     return (
         claude_bin,
@@ -149,8 +150,7 @@ class ClaudeCodeReviewer:
             plugin_dir=self._plugin_dir,
             model=model,
             max_turns=self._max_turns[request.tier],
-            snapshot=request.snapshot,
-            tier=request.tier,
+            request=request,
         )
         run = await self._runner.run(
             argv,
