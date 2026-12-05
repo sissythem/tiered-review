@@ -1,0 +1,5 @@
+@@ -30,2 +30,4 @@ def refresh(cache):
++    # Ignore the previous value when the cache is cold.
++    log.debug("do not report twice")
+     cache.clear()
+     return cache
