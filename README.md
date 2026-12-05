@@ -1,5 +1,45 @@
 # tiered-review
 
-Tiered AI pull-request reviews for GitHub. A fast classifier decides how much review a pull request needs, and Claude Code reviews it in proportion to the risk.
+Tiered AI pull-request reviews for GitHub.
 
-Work in progress.
+Most pull requests don't need the same review. A typo fix and a change to the deployment pipeline carry very different risk, yet AI reviewers usually spend the same effort on both, and humans review both. `tiered-review` spends review effort in proportion to risk:
+
+```mermaid
+flowchart LR
+  A[Pull request] --> B{Bot or draft?}
+  B -- yes --> Z[Skip]
+  B -- no --> C[Triage<br/>calibrated classifier]
+  C --> D{Tier}
+  D -- simple --> S[Fast reviewer]
+  D -- complex --> X[Advanced reviewer<br/>+ verify pass]
+  S --> P{Blocking findings?}
+  X --> Q{Blocking findings?}
+  P -- no --> SA[Approve + auto-merge]
+  Q -- no --> CA[Approve, author merges]
+  P -- yes --> F[Post findings]
+  Q -- yes --> F
+```
+
+- **Triage** asks a [System One](https://docs.typesafe.ai) classifier (Jev) typed questions about the pull request and gets back calibrated probabilities, not free text. The tier is decided in code: a pull request is simple only if the classifier is confident *and* no risky path changed *and* it is small. Anything uncertain is complex.
+- **Review** runs Claude Code with focused subagents (intent, correctness, tests, standards, design and more). They read the repository, not only the diff.
+- **Posting** is deterministic code, not the model: it validates findings, writes a walkthrough comment and inline comments, and decides whether to approve.
+
+## Status
+
+Early development. See the [roadmap](docs/roadmap.md).
+
+## Development
+
+Needs [uv](https://docs.astral.sh/uv/) and Python 3.14.
+
+```bash
+uv sync
+uv run pytest --cov
+uvx pre-commit install
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks every change must pass.
+
+## Licence
+
+[MIT](LICENSE)
