@@ -138,3 +138,15 @@ def test_lockfiles_do_not_count_towards_the_size_cap():
 
 def test_other_labels_do_not_force_complex():
     assert decide(snapshot(labels=frozenset({"tiered-review:simple"}))).tier is Tier.SIMPLE
+
+
+def test_a_shortfall_never_displays_as_meeting_the_threshold():
+    result = decide_tier(
+        snapshot(),
+        verdict=verdict(low=0.7999),
+        disqualifiers=(),
+        gate_blockers=(),
+        settings=TierSettings(),
+    )
+
+    assert "risk low only 0.79 (needs 0.80)" in result.reasons

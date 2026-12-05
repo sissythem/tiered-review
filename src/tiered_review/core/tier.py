@@ -1,5 +1,6 @@
 """The tier decision: simple only when the classifier is confident and nothing in code objects."""
 
+import math
 from typing import Annotated
 
 from pydantic import Field
@@ -80,10 +81,15 @@ def _verdict_reasons(verdict: ClassifierVerdict | None, threshold: float) -> tup
         ("safe lane", verdict.safe_lane),
     )
     return tuple(
-        f"{name} only {probability:.2f} (needs {threshold:.2f})"
+        f"{name} only {_floor_to_hundredths(probability):.2f} (needs {threshold:.2f})"
         for name, probability in confidences
         if probability < threshold
     )
+
+
+def _floor_to_hundredths(probability: float) -> float:
+    """Round down, so a shortfall never displays as reaching the threshold."""
+    return math.floor(probability * 100) / 100
 
 
 def _disqualifier_reasons(disqualifiers: tuple[Disqualifier, ...]) -> tuple[str, ...]:
