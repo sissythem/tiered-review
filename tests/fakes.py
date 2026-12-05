@@ -15,9 +15,13 @@ from tiered_review.core.models import (
     SecretScanResult,
 )
 from tiered_review.core.protocols import (
+    ApprovalDismisser,
+    AutoMerger,
+    AutoMergeResult,
     CheckPublisher,
     Classifier,
     CommentPublisher,
+    Merger,
     PullRequestReader,
     RepositoryFileReader,
     Reviewer,
@@ -203,3 +207,50 @@ class FakeReviewPublisher:
 
 
 _review_publisher: type[ReviewPublisher] = FakeReviewPublisher
+
+
+@dataclass
+class FakeApprovalDismisser:
+    """Dismisses the configured number of approvals each call."""
+
+    dismissed: int = 0
+    calls: list[tuple[str, int, str]] = field(default_factory=list[tuple[str, int, str]])
+
+    async def dismiss_own_approvals(self, repository: str, number: int, *, message: str) -> int:
+        self.calls.append((repository, number, message))
+        return self.dismissed
+
+
+@dataclass
+class FakeAutoMerger:
+    """Answers with the result, or raises the error when one is set."""
+
+    result: AutoMergeResult = AutoMergeResult.ENABLED
+    error: Exception | None = None
+    calls: list[tuple[str, int, bool]] = field(default_factory=list[tuple[str, int, bool]])
+
+    async def set_automerge(
+        self, repository: str, number: int, *, enabled: bool
+    ) -> AutoMergeResult:
+        self.calls.append((repository, number, enabled))
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+@dataclass
+class FakeMerger:
+    """Records each merge, or raises the error when one is set."""
+
+    error: Exception | None = None
+    merges: list[tuple[str, int, str]] = field(default_factory=list[tuple[str, int, str]])
+
+    async def merge(self, repository: str, number: int, *, head_sha: str) -> None:
+        if self.error is not None:
+            raise self.error
+        self.merges.append((repository, number, head_sha))
+
+
+_approval_dismisser: type[ApprovalDismisser] = FakeApprovalDismisser
+_auto_merger: type[AutoMerger] = FakeAutoMerger
+_merger: type[Merger] = FakeMerger

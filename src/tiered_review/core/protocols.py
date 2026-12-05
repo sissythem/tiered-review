@@ -1,5 +1,6 @@
 """What the core needs from the outside world, one capability per protocol."""
 
+from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
@@ -95,5 +96,46 @@ class ReviewPublisher(Protocol):
 
         Raises UpstreamError (or a subclass) when GitHub fails or rejects the review, such as a
         comment on a line outside the diff.
+        """
+        ...
+
+
+class ApprovalDismisser(Protocol):
+    async def dismiss_own_approvals(self, repository: str, number: int, *, message: str) -> int:
+        """Dismiss every approval this tool gave the pull request. Return how many it dismissed.
+
+        Another reviewer's approval is never touched.
+        Raises UpstreamError (or a subclass) when GitHub fails or answers unexpectedly.
+        """
+        ...
+
+
+class AutoMergeResult(StrEnum):
+    ENABLED = "enabled"
+    DISABLED = "disabled"
+    # GitHub only queues a merge that is still waiting on something; the caller decides
+    # whether to merge now.
+    ALREADY_MERGEABLE = "already_mergeable"
+    NOT_ALLOWED = "not_allowed"
+
+
+class AutoMerger(Protocol):
+    async def set_automerge(
+        self, repository: str, number: int, *, enabled: bool
+    ) -> AutoMergeResult:
+        """Enable squash auto-merge, or disable it. Never merges the pull request itself.
+
+        Raises UpstreamError (or a subclass) when GitHub fails or refuses for any reason other
+        than the pull request already being mergeable or the repository not allowing auto-merge.
+        """
+        ...
+
+
+class Merger(Protocol):
+    async def merge(self, repository: str, number: int, *, head_sha: str) -> None:
+        """Squash-merge the pull request now, only if its head is still head_sha.
+
+        Raises UpstreamError (or a subclass) when GitHub refuses, such as when a commit arrived
+        after the review or the pull request is not mergeable, or when GitHub fails.
         """
         ...
