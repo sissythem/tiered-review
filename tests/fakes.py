@@ -1,7 +1,10 @@
 """In-memory stand-ins for the core protocols. They record calls instead of mocking them."""
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
+from tiered_review.adapters.claude_code import CommandRunner, CompletedRun
 from tiered_review.core.models import (
     ClassifierVerdict,
     PullRequestSnapshot,
@@ -79,3 +82,36 @@ _reader: type[PullRequestReader] = FakePullRequestReader
 _classifier: type[Classifier] = FakeClassifier
 _reviewer: type[Reviewer] = FakeReviewer
 _file_reader: type[RepositoryFileReader] = FakeRepositoryFileReader
+
+
+@dataclass(frozen=True)
+class RecordedRun:
+    argv: tuple[str, ...]
+    cwd: Path
+    env: dict[str, str]
+    timeout: float
+
+
+@dataclass
+class FakeCommandRunner:
+    """Returns the completed run, or raises the error when one is set."""
+
+    completed: CompletedRun
+    error: Exception | None = None
+    runs: list[RecordedRun] = field(default_factory=list[RecordedRun])
+
+    async def run(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        timeout: float,  # noqa: ASYNC109
+    ) -> CompletedRun:
+        self.runs.append(RecordedRun(tuple(argv), cwd, dict(env), timeout))
+        if self.error is not None:
+            raise self.error
+        return self.completed
+
+
+_runner: type[CommandRunner] = FakeCommandRunner
