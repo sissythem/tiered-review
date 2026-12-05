@@ -8,7 +8,12 @@ from tiered_review.core.models import (
     ReviewReport,
     ReviewRequest,
 )
-from tiered_review.core.protocols import Classifier, PullRequestReader, Reviewer
+from tiered_review.core.protocols import (
+    Classifier,
+    PullRequestReader,
+    RepositoryFileReader,
+    Reviewer,
+)
 
 
 @dataclass
@@ -57,7 +62,20 @@ class FakeReviewer:
         return self.report
 
 
+@dataclass
+class FakeRepositoryFileReader:
+    """Serves files keyed by (repository, path, ref); anything else is absent."""
+
+    files: dict[tuple[str, str, str], str] = field(default_factory=dict[tuple[str, str, str], str])
+    calls: list[tuple[str, str, str]] = field(default_factory=list[tuple[str, str, str]])
+
+    async def read_file(self, repository: str, path: str, ref: str) -> str | None:
+        self.calls.append((repository, path, ref))
+        return self.files.get((repository, path, ref))
+
+
 # Pyright proves each fake satisfies its protocol.
 _reader: type[PullRequestReader] = FakePullRequestReader
 _classifier: type[Classifier] = FakeClassifier
 _reviewer: type[Reviewer] = FakeReviewer
+_file_reader: type[RepositoryFileReader] = FakeRepositoryFileReader

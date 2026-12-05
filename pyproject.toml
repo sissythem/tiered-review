@@ -8,7 +8,9 @@ license-files = ["LICENSE"]
 authors = [{ name = "Sissy Themeli" }]
 requires-python = ">=3.14"
 dependencies = [
+    "httpx>=0.29.0",
     "pydantic>=2.14.2",
+    "tenacity>=9.2.1",
     "typer>=0.27.3",
 ]
 
@@ -68,12 +70,15 @@ show_missing = true
 
 [tool.importlinter]
 root_package = "tiered_review"
+include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "The core depends on no adapter, CLI or composition root"
+name = "The core depends on no adapter, CLI, composition root or HTTP library"
 type = "forbidden"
 source_modules = ["tiered_review.core"]
 forbidden_modules = [
     "tiered_review.adapters",
     "tiered_review.cli",
+    "httpx",
+    "tenacity",
 ]
