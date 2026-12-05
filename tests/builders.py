@@ -1,5 +1,7 @@
 """Small constructors for valid domain objects; override only what a test is about."""
 
+from tiered_review.core.decide import DecisionInput, ReviewRun
+from tiered_review.core.gates import GateBlocker
 from tiered_review.core.models import (
     ChangedFile,
     CheckConclusion,
@@ -17,6 +19,7 @@ from tiered_review.core.models import (
     Severity,
     Tier,
 )
+from tiered_review.core.repo_config import Mode
 from tiered_review.render.marker import ReviewState
 
 REPOSITORY = "octo/widgets"
@@ -138,4 +141,24 @@ def review_state(*, tier: Tier = Tier.SIMPLE, reviewed: bool = True) -> ReviewSt
 def finding_at(path: str, title: str, *, severity: Severity = Severity.BLOCKING) -> Finding:
     return finding(severity=severity, start_line=12, end_line=14).model_copy(
         update={"path": path, "title": title}
+    )
+
+
+def decision_input(
+    *,
+    mode: Mode = Mode.AUTOMERGE,
+    tier: Tier = Tier.SIMPLE,
+    review_run: ReviewRun = ReviewRun.COMPLETED,
+    findings: tuple[Finding, ...] = (),
+    gate_blockers: tuple[GateBlocker, ...] = (),
+    injection_probability: float | None = 0.01,
+) -> DecisionInput:
+    """Everything fine: a completed, clean review of a simple pull request in automerge mode."""
+    return DecisionInput(
+        mode=mode,
+        tier=tier,
+        review_run=review_run,
+        findings=findings,
+        gate_blockers=gate_blockers,
+        injection_probability=injection_probability,
     )
