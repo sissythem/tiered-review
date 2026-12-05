@@ -51,12 +51,14 @@ permissions: {}
 
 jobs:
   tiered-review:
-    # Pin to a full commit SHA; the tool is installed from the same commit.
+    # Pin to a full commit SHA. Its jobs run in the image of the same release.
     uses: sissythem/tiered-review/.github/workflows/review.yml@<commit-sha> # <version>
     permissions:
       contents: read
       pull-requests: read
       checks: read
+      # Only while the image is private.
+      packages: read
     secrets:
       openrouter-api-key: ${{ secrets.TIERED_REVIEW_OPENROUTER_API_KEY }}
       anthropic-api-key: ${{ secrets.TIERED_REVIEW_ANTHROPIC_API_KEY }}
@@ -64,9 +66,9 @@ jobs:
       app-private-key: ${{ secrets.TIERED_REVIEW_APP_PRIVATE_KEY }}
 ```
 
-The workflow takes two optional inputs: `check-name` (default `tiered-review`) and `tool-ref`, a ref of this repository to install the tool from instead of the workflow's own commit.
+The workflow takes two optional inputs: `check-name` (default `tiered-review`) and `image`, the [container image](container.md) its jobs run in. The default is the image of the release the workflow belongs to, so nothing is installed during a run; pass a digest to pin it harder.
 
-Calling it from another repository needs this one to be public, or a private repository whose **Settings → Actions → Access** allows it.
+Calling it from another repository needs this one to be public, or a private repository whose **Settings → Actions → Access** allows it. While the image is private, the caller also needs `packages: read`, and the package's **Manage Actions access** must list the calling repository.
 
 It runs only for pull requests from branches of the same repository. A fork's pull request gets no secrets, and running a fork's code next to them would be unsafe, so forks are skipped.
 

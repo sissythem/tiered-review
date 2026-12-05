@@ -41,13 +41,15 @@ forbidden_modules = ["tiered_review.adapters", "httpx", "tenacity"]
 
 ## Three jobs
 
-The reusable workflow [`review.yml`](../.github/workflows/review.yml) splits a run into three jobs, so the job that runs a model over the author's code never holds a token that can write.
+The reusable workflow [`review.yml`](../.github/workflows/review.yml) splits a run into three jobs, so the job that runs a model over the author's code never holds a token that can write. Each runs in the release's [container image](container.md), which carries the tool, Claude Code, gitleaks and the plugin, so no job installs anything.
 
 | Job | Command | Holds | Checks out |
 |---|---|---|---|
-| Triage | `tiered-review triage` | `GITHUB_TOKEN` with `contents`, `pull-requests` and `checks` read; the OpenRouter key | The tool only |
-| Review | `tiered-review review` | `GITHUB_TOKEN` with `contents: read` (not persisted, not passed to the agent); the Anthropic key | The tool, and the pull request at the head triage read |
-| Post | `tiered-review post` | The GitHub App token, minted in the job and scoped to the repository | The tool only |
+| Triage | `tiered-review triage` | `GITHUB_TOKEN` with `contents`, `pull-requests` and `checks` read; the OpenRouter key | Nothing |
+| Review | `tiered-review review` | `GITHUB_TOKEN` with `contents: read` (not persisted, not passed to the agent); the Anthropic key | The pull request at the head triage read |
+| Post | `tiered-review post` | The GitHub App token, minted in the job and scoped to the repository | Nothing |
+
+Every job's `GITHUB_TOKEN` also has `packages: read`, only to pull the image while it is private.
 
 Records move between jobs as artefacts: `tiered-review-triage` (`triage.json`) and `tiered-review-review` (`review.json`). Review runs only when triage did not skip. Post runs whenever triage succeeded, so a failed or skipped review still gets an outcome, but not when a newer push cancelled the run.
 

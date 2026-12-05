@@ -31,17 +31,17 @@ Each step is one or a few small pull requests. Back to the [README](../README.md
 18. Approval dismissal and auto-merge for the simple tier, pinned to the reviewed head (#30)
 19. Prompt-injection scan and the security doc (#31)
 
+### Incremental reviews and commands
+20. Incremental reviews: a rebase with an unchanged diff carries the earlier outcome over, and new commits on a reviewed head are reviewed on their own (#26, #36, #38)
+21. Comment commands: `@tiered-review review`, `full review`, `pause`, `resume` and `help` (#41, #42)
+22. A versioned container image with the tool, Claude Code, gitleaks and the plugin, which the reusable workflow's jobs run in (#43, #44)
+
 ### Showcase
 23. Benchmark: how often triage calls a complex pull request simple, and the cost of triage (#37)
 24. Documentation pass
 
-## In progress
-
-20. Incremental reviews. The plan (#26) and the git and comment-reader adapters (#36) are merged: a rebase with an unchanged diff carries the earlier outcome over, and new commits on a reviewed head are reviewed on their own. Wiring them into the run is next.
-
 ## Remaining
 
-- Comment commands: `@tiered-review review`, `full review`, `pause`, `resume`.
+- A first live run: push the first tag so the image exists, then run in `shadow` mode against the real GitHub, OpenRouter and Anthropic APIs, then `comment` mode on this repository.
 - A demo repository with example pull requests on both tiers.
-- A first live run in `shadow` mode against the real GitHub, OpenRouter and Anthropic APIs, then `comment` mode on this repository.
-- Proposed, not decided: a Docker image with the tool, Claude Code and gitleaks preinstalled, to cut the install steps from each job.
+- Making the repository public, then adding a release badge to the README and dropping the image's pull credentials from the docs.
