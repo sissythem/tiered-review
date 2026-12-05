@@ -110,3 +110,20 @@ def snapshot_with(
 ) -> PullRequestSnapshot:
     """The default snapshot, carrying review threads and check runs."""
     return snapshot(draft=draft).model_copy(update={"threads": threads, "checks": checks})
+
+
+def patched_file(
+    path: str,
+    patch: str | None,
+    *,
+    status: FileStatus = FileStatus.MODIFIED,
+    previous_path: str | None = None,
+) -> ChangedFile:
+    return ChangedFile(
+        path=path,
+        status=status,
+        previous_path=previous_path,
+        additions=1,
+        deletions=1,
+        patch=patch,
+    )
