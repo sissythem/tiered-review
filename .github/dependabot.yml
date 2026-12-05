@@ -40,3 +40,8 @@ updates:
     groups:
       images:
         patterns: ["*"]
+    ignore:
+      # The image's Python must match the version CI tests on (.python-version); a new
+      # Python minor is a deliberate upgrade of the whole project, not a base-image bump.
+      - dependency-name: python
+        versions: [">= 3.15"]
