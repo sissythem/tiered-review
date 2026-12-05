@@ -1,5 +1,6 @@
 """What the core needs from the outside world, one capability per protocol."""
 
+from pathlib import Path
 from typing import Protocol
 
 from tiered_review.core.models import (
@@ -7,6 +8,7 @@ from tiered_review.core.models import (
     PullRequestSnapshot,
     ReviewReport,
     ReviewRequest,
+    SecretScanResult,
 )
 
 
@@ -43,5 +45,15 @@ class Reviewer(Protocol):
 
         Raises UpstreamError (or a subclass) when the review fails, times out or its output
         cannot be parsed. A failed review must never be read as "no findings".
+        """
+        ...
+
+
+class SecretScanner(Protocol):
+    async def scan(self, workdir: Path, base_sha: str, head_sha: str) -> SecretScanResult:
+        """Find secrets added by the commits between base and head in the checkout at workdir.
+
+        Raises UpstreamError (or a subclass) when the scan cannot run, times out or its output
+        cannot be parsed. A failed scan must never be read as "no leaks".
         """
         ...

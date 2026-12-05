@@ -173,3 +173,15 @@ class ReviewReport(Schema):
     findings: tuple[Finding, ...]
     model: str
     cost_usd: Annotated[float, Field(ge=0.0)]
+
+
+class SecretLeak(Schema):
+    # Where the secret is and which rule caught it, never the secret itself: this model may be
+    # logged or posted, and the value must not travel any further than it already has.
+    path: Annotated[str, Field(min_length=1)]
+    line: LineNumber
+    rule: Annotated[str, Field(min_length=1)]
+
+
+class SecretScanResult(Schema):
+    leaks: tuple[SecretLeak, ...]

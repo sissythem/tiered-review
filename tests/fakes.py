@@ -10,12 +10,14 @@ from tiered_review.core.models import (
     PullRequestSnapshot,
     ReviewReport,
     ReviewRequest,
+    SecretScanResult,
 )
 from tiered_review.core.protocols import (
     Classifier,
     PullRequestReader,
     RepositoryFileReader,
     Reviewer,
+    SecretScanner,
 )
 
 
@@ -115,3 +117,21 @@ class FakeCommandRunner:
 
 
 _runner: type[CommandRunner] = FakeCommandRunner
+
+
+@dataclass
+class FakeSecretScanner:
+    """Returns the result, or raises the error when one is set."""
+
+    result: SecretScanResult
+    error: Exception | None = None
+    scans: list[tuple[Path, str, str]] = field(default_factory=list[tuple[Path, str, str]])
+
+    async def scan(self, workdir: Path, base_sha: str, head_sha: str) -> SecretScanResult:
+        self.scans.append((workdir, base_sha, head_sha))
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+_secret_scanner: type[SecretScanner] = FakeSecretScanner
