@@ -2,11 +2,17 @@ from pathlib import Path
 
 from pydantic import SecretStr
 
+from tiered_review.core.commands import CommandService
 from tiered_review.core.posting import PostService
 from tiered_review.core.repo_config import ReviewModels
 from tiered_review.core.reviewing import ReviewService
 from tiered_review.core.triage import TriageService
-from tiered_review.factories import post_service, review_service, triage_service
+from tiered_review.factories import (
+    command_service,
+    post_service,
+    review_service,
+    triage_service,
+)
 from tiered_review.settings import (
     ClassifierSettings,
     GitHubSettings,
@@ -37,3 +43,11 @@ async def test_connects_a_post_service_from_the_settings():
 
     async with post_service(github, publisher, check_name="tiered-review") as service:
         assert isinstance(service, PostService)
+
+
+async def test_connects_a_command_service_from_the_settings():
+    github = GitHubSettings(token=SecretStr("ghp-secret"))
+    publisher = PublisherSettings(app_login="my-app[bot]")
+
+    async with command_service(github, publisher) as service:
+        assert isinstance(service, CommandService)

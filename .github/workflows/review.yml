@@ -1,8 +1,8 @@
 name: tiered-review
 
 # Reusable workflow: triage a pull request, review it with Claude Code when triage says so,
-# then post the outcome with the GitHub App's token. Call it from a `pull_request` workflow;
-# docs/setup.md shows how.
+# then post the outcome with the GitHub App's token. Call it from a workflow triggered by
+# `pull_request` and, for `@tiered-review` commands, `issue_comment`; docs/setup.md shows how.
 on:
   workflow_call:
     inputs:
@@ -32,9 +32,17 @@ on:
 
 permissions: {}
 
-# A new push supersedes the run before it. Cancelling it means only the newest run can post.
+# A new push or command supersedes the run before it, so only the newest run can post. Any
+# other comment gets a group of its own, so chatter on the pull request cancels nothing.
 concurrency:
-  group: tiered-review-${{ github.repository }}-${{ github.event.pull_request.number }}
+  group: >-
+    tiered-review-${{ github.repository }}-${{
+    (github.event_name != 'issue_comment'
+    || (github.event.comment.user.type != 'Bot'
+    && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    && contains(github.event.comment.body, '@tiered-review')))
+    && (github.event.pull_request.number || github.event.issue.number)
+    || format('run-{0}', github.run_id) }}
   cancel-in-progress: true
 
 env:
@@ -43,11 +51,101 @@ env:
   TOOL_DIR: .tiered-review
 
 jobs:
+  command:
+    name: Command
+    # A cheap first filter, so most comments start no runner. The tool checks the author's
+    # association again from the event payload, and reads the comment only from that file.
+    if: >-
+      github.event_name == 'issue_comment'
+      && github.event.issue.pull_request
+      && github.event.comment.user.type != 'Bot'
+      && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+      && contains(github.event.comment.body, '@tiered-review')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Only to fetch the tool when its repository is private. Every write uses the App token.
+      contents: read
+    outputs:
+      action: ${{ steps.command.outputs.action }}
+      number: ${{ steps.command.outputs.number }}
+    steps:
+      - name: Check out the tool
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ inputs.tool-ref || job.workflow_sha }}
+          path: ${{ env.TOOL_DIR }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ">=0.13.0,<0.14.0"
+      - name: Install the tool
+        run: uv sync --locked --no-dev --project "$TOOL_DIR"
+      - name: Mint the App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-pull-requests: write
+      # The comment reaches the tool only through the event file at GITHUB_EVENT_PATH.
+      - name: Act on the command
+        id: command
+        env:
+          TIERED_REVIEW_GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          TIERED_REVIEW_GITHUB_APP_LOGIN: ${{ steps.app-token.outputs.app-slug }}[bot]
+          TIERED_REVIEW_GITHUB_API_URL: ${{ github.api_url }}
+        run: uv run --no-sync --project "$TOOL_DIR" tiered-review command
+
+  # Same-repository pull requests only. A fork's pull request gets no secrets, so the run would
+  # fail anyway, and running a fork's code in a job that holds secrets is unsafe. A comment
+  # event carries no pull request, so its head repository is looked up; failing that, skip.
+  resolve:
+    name: Resolve the pull request
+    needs: command
+    # Runs for a pull_request event, where the command job is skipped, or after a command that
+    # asks for a review.
+    if: >-
+      !cancelled()
+      && (github.event_name != 'issue_comment'
+      || (needs.command.result == 'success' && needs.command.outputs.action != 'none'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pull.outputs.number }}
+      full-review: ${{ needs.command.outputs.action == 'full-review' }}
+      same-repository: ${{ steps.pull.outputs.same-repository }}
+    steps:
+      - name: Resolve the pull request
+        id: pull
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          NUMBER: ${{ needs.command.outputs.number || github.event.pull_request.number }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if ! [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "not a pull request number, skipping" >&2
+            echo "same-repository=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$HEAD_REPOSITORY" ]; then
+            HEAD_REPOSITORY=$(curl -sSf \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$GITHUB_API_URL/repos/$REPOSITORY/pulls/$NUMBER" \
+              | jq -r '.head.repo.full_name // ""') || HEAD_REPOSITORY=""
+          fi
+          echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
+          same=$([ "$HEAD_REPOSITORY" = "$REPOSITORY" ] && echo true || echo false)
+          echo "same-repository=$same" >> "$GITHUB_OUTPUT"
+
   triage:
     name: Triage
-    # Same-repository pull requests only. A fork's pull request gets no secrets, so the run
-    # would fail anyway, and running a fork's code in a job that holds secrets is unsafe.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    needs: resolve
+    if: needs.resolve.outputs.same-repository == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -76,7 +174,7 @@ jobs:
           TIERED_REVIEW_GITHUB_API_URL: ${{ github.api_url }}
           TIERED_REVIEW_CLASSIFIER_API_KEY: ${{ secrets.openrouter-api-key }}
           REPOSITORY: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
+          NUMBER: ${{ needs.resolve.outputs.number }}
           CHECK_NAME: ${{ inputs.check-name }}
         run: >-
           uv run --no-sync --project "$TOOL_DIR" tiered-review triage
@@ -95,7 +193,7 @@ jobs:
 
   review:
     name: Review
-    needs: triage
+    needs: [resolve, triage]
     if: needs.triage.outputs.skipped == ''
     runs-on: ubuntu-latest
     # The review itself stops after 30 minutes; the rest is installing.
@@ -153,9 +251,13 @@ jobs:
           TIERED_REVIEW_REVIEWER_CLAUDE_BIN: >-
             ${{ github.workspace }}/${{ env.TOOL_DIR }}/.github/claude-code/node_modules/@anthropic-ai/claude-code-linux-x64/claude
           TIERED_REVIEW_REVIEWER_GITLEAKS_BIN: ${{ runner.temp }}/gitleaks/gitleaks
-        run: >-
-          uv run --no-sync --project "$TOOL_DIR" tiered-review review
-          --triage triage.json --workdir pull-request --output review.json
+          FULL_REVIEW: ${{ needs.resolve.outputs.full-review }}
+        run: |
+          args=(--triage triage.json --workdir pull-request --output review.json)
+          if [ "$FULL_REVIEW" = true ]; then
+            args+=(--full-review)
+          fi
+          uv run --no-sync --project "$TOOL_DIR" tiered-review review "${args[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tiered-review-review

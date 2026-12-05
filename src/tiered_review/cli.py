@@ -11,7 +11,9 @@ import typer
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from tiered_review.adapters.github.events import read_comment_event
 from tiered_review.benchmark.command import benchmark
+from tiered_review.core.commands import Action, CommentEvent
 from tiered_review.core.errors import InvalidConfigError, TieredReviewError
 from tiered_review.core.models import Severity
 from tiered_review.core.policy import DEFAULT_RULES, PolicyRule
@@ -19,7 +21,12 @@ from tiered_review.core.posting import PostRecord
 from tiered_review.core.repo_config import CONFIG_PATH, RepoConfig, parse_repo_config
 from tiered_review.core.reviewing import ReviewRecord
 from tiered_review.core.triage import TriageRecord
-from tiered_review.factories import post_service, review_service, triage_service
+from tiered_review.factories import (
+    command_service,
+    post_service,
+    review_service,
+    triage_service,
+)
 from tiered_review.observability import configure_logging, log_outcome, run_context
 from tiered_review.settings import (
     ClassifierSettings,
@@ -303,6 +310,49 @@ def _post_step_summary(pull: str, record: PostRecord) -> str:
     if record.outcome is not None and not record.outcome.publish and record.walkthrough:
         lines += ["", "#### Would-be walkthrough", "", record.walkthrough]
     return "\n".join(lines) + "\n\n"
+
+
+@app.command()
+def command(
+    event_path: Annotated[
+        Path,
+        typer.Option(
+            envvar="GITHUB_EVENT_PATH",
+            exists=True,
+            dir_okay=False,
+            help="The issue_comment event as JSON.",
+        ),
+    ],
+    output: Annotated[
+        Path | None, typer.Option(envvar="GITHUB_OUTPUT", help="Where to append the outputs.")
+    ] = None,
+) -> None:
+    """Act on an `@tiered-review` comment and write `action` and `number` for the workflow."""
+    try:
+        event = read_comment_event(event_path.read_bytes())
+        action = _command(event)
+    except TieredReviewError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    lines = f"action={action}\nnumber={event.number}\n"
+    typer.echo(lines, nl=False)
+    if output is not None:
+        with output.open("a", encoding="utf-8") as outputs:
+            outputs.write(lines)
+
+
+def _command(event: CommentEvent) -> Action:
+    configure_logging(load_settings(LoggingSettings).format)
+    github = load_settings(GitHubSettings)
+    publisher = load_settings(PublisherSettings)
+    return asyncio.run(_run_command(github, publisher, event))
+
+
+async def _run_command(
+    github: GitHubSettings, publisher: PublisherSettings, event: CommentEvent
+) -> Action:
+    async with command_service(github, publisher) as service:
+        return await service.run(event)
 
 
 def _path_verdict(config: RepoConfig, path: str) -> str:

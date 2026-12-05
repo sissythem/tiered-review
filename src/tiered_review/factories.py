@@ -6,10 +6,11 @@ from pathlib import Path
 
 from tiered_review.adapters.claude_code import ClaudeCodeReviewer
 from tiered_review.adapters.git import GitHead, GitHistory
-from tiered_review.adapters.github import GitHubReader, GitHubReviewWriter
+from tiered_review.adapters.github import GitHubReader, GitHubReviewWriter, GitHubWriter
 from tiered_review.adapters.process import AsyncioCommandRunner
 from tiered_review.adapters.secrets import GitleaksScanner, remove_sensitive_files
 from tiered_review.adapters.systemone import SystemOneClassifier
+from tiered_review.core.commands import CommandService
 from tiered_review.core.errors import Dependency
 from tiered_review.core.models import Tier
 from tiered_review.core.posting import PostService
@@ -99,3 +100,15 @@ async def post_service(
             check_name=check_name,
             app_login=publisher.app_login,
         )
+
+
+@asynccontextmanager
+async def command_service(
+    github: GitHubSettings, publisher: PublisherSettings
+) -> AsyncGenerator[CommandService]:
+    """Yield a command service whose HTTP client is closed when the block exits."""
+    async with GitHubWriter.connect(
+        github.token.get_secret_value(), author_login=publisher.app_login, api_url=github.api_url
+    ) as writer:
+        # One writer serves the label, comment and reaction protocols.
+        yield CommandService(writer, writer, writer)
