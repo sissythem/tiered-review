@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Protocol
 
 from tiered_review.core.models import (
+    CheckReport,
     ClassifierVerdict,
     PullRequestSnapshot,
     ReviewReport,
@@ -55,5 +56,23 @@ class SecretScanner(Protocol):
 
         Raises UpstreamError (or a subclass) when the scan cannot run, times out or its output
         cannot be parsed. A failed scan must never be read as "no leaks".
+        """
+        ...
+
+
+class CommentPublisher(Protocol):
+    async def upsert_comment(self, repository: str, number: int, *, marker: str, body: str) -> str:
+        """Update our own comment containing the marker, or create one. Return its URL.
+
+        Raises UpstreamError (or a subclass) when GitHub fails or answers unexpectedly.
+        """
+        ...
+
+
+class CheckPublisher(Protocol):
+    async def publish_check(self, repository: str, head_sha: str, check: CheckReport) -> None:
+        """Publish a completed check run on the commit.
+
+        Raises UpstreamError (or a subclass) when GitHub fails or answers unexpectedly.
         """
         ...
