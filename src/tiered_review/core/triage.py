@@ -9,7 +9,7 @@ from typing import Annotated, Self
 
 from pydantic import Field, model_validator
 
-from tiered_review.core.errors import UpstreamError
+from tiered_review.core.errors import MalformedResponseError, UpstreamError
 from tiered_review.core.gates import evaluate_gates
 from tiered_review.core.models import (
     ClassifierVerdict,
@@ -17,10 +17,16 @@ from tiered_review.core.models import (
     Schema,
 )
 from tiered_review.core.policy import Policy
-from tiered_review.core.protocols import Classifier, PullRequestReader, RepositoryFileReader
+from tiered_review.core.protocols import (
+    Classifier,
+    CommentReader,
+    PullRequestReader,
+    RepositoryFileReader,
+)
 from tiered_review.core.repo_config import CONFIG_PATH, RepoConfig, parse_repo_config
 from tiered_review.core.state import StateSettings, build_state
 from tiered_review.core.tier import TriageResult, decide_tier
+from tiered_review.render.marker import MARKER_PREFIX, ReviewState, find_state
 
 SKIP_LABEL = "tiered-review:skip"
 
@@ -43,6 +49,13 @@ class TriageRecord(Schema):
     triage: Annotated[TriageResult | None, Field(description="None when skipped")] = None
     classifier_error: Annotated[
         str | None, Field(description="Why the classifier gave no verdict, when it failed")
+    ] = None
+    # Recorded, never trusted: anyone can paste a marker, so the post step checks the author.
+    previous_state: Annotated[
+        ReviewState | None, Field(description="The newest walkthrough marker, by anyone")
+    ] = None
+    previous_state_author: Annotated[
+        str | None, Field(description="Who wrote that marker's comment")
     ] = None
 
     @model_validator(mode="after")
@@ -69,12 +82,14 @@ class TriageService:
         reader: PullRequestReader,
         files: RepositoryFileReader,
         classifier: Classifier,
+        comments: CommentReader,
         *,
         own_check: str,
     ) -> None:
         self._reader = reader
         self._files = files
         self._classifier = classifier
+        self._comments = comments
         self._own_check = own_check
 
     async def triage(self, repository: str, number: int) -> TriageRecord:
@@ -83,10 +98,33 @@ class TriageService:
         config = await self._config(snapshot)
         skipped = skip_reason(snapshot)
         if skipped is not None:
-            return _record(snapshot, config, skipped=skipped)
+            return TriageRecord(snapshot=snapshot, config=config, skipped=skipped)
         verdict, classifier_error = await self._classify(snapshot, config)
         result = self._decide(snapshot, config, verdict)
-        return _record(snapshot, config, triage=result, classifier_error=classifier_error)
+        previous, author = await self._previous_state(snapshot)
+        return TriageRecord(
+            snapshot=snapshot,
+            config=config,
+            triage=result,
+            classifier_error=classifier_error,
+            previous_state=previous,
+            previous_state_author=author,
+        )
+
+    async def _previous_state(
+        self, snapshot: PullRequestSnapshot
+    ) -> tuple[ReviewState | None, str | None]:
+        comment = await self._comments.last_marked_comment(
+            snapshot.repository, snapshot.number, marker=MARKER_PREFIX
+        )
+        if comment is None:
+            return None, None
+        try:
+            return find_state(comment.body), comment.author
+        except MalformedResponseError:
+            # Anyone can post a broken marker, and it must not stop the review. With no
+            # previous state the review is planned in full, the careful path.
+            return None, None
 
     async def _config(self, snapshot: PullRequestSnapshot) -> RepoConfig:
         # The base commit, never the head, so a pull request cannot loosen its own review.
@@ -115,20 +153,3 @@ class TriageService:
             gate_blockers=evaluate_gates(snapshot, config.gates, own_check=self._own_check),
             settings=config.tier,
         )
-
-
-def _record(
-    snapshot: PullRequestSnapshot,
-    config: RepoConfig,
-    *,
-    skipped: SkipReason | None = None,
-    triage: TriageResult | None = None,
-    classifier_error: str | None = None,
-) -> TriageRecord:
-    return TriageRecord(
-        snapshot=snapshot,
-        config=config,
-        skipped=skipped,
-        triage=triage,
-        classifier_error=classifier_error,
-    )

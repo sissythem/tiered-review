@@ -6,15 +6,22 @@ from tests.builders import (
     REPOSITORY,
     changed_file,
     check,
+    review_state,
     snapshot,
     snapshot_with,
     verdict,
 )
-from tests.fakes import FakeClassifier, FakePullRequestReader, FakeRepositoryFileReader
+from tests.fakes import (
+    FakeClassifier,
+    FakeCommentReader,
+    FakePullRequestReader,
+    FakeRepositoryFileReader,
+)
 from tiered_review.core.errors import Dependency, InvalidConfigError, UpstreamError
-from tiered_review.core.models import CheckConclusion, PullRequestSnapshot, Tier
+from tiered_review.core.models import CheckConclusion, MarkedComment, PullRequestSnapshot, Tier
 from tiered_review.core.repo_config import CONFIG_PATH, Mode
 from tiered_review.core.triage import SKIP_LABEL, SkipReason, TriageRecord, TriageService
+from tiered_review.render.marker import MARKER_PREFIX, render_marker
 
 OWN_CHECK = "tiered-review"
 
@@ -23,11 +30,13 @@ def service(
     pull: PullRequestSnapshot,
     classifier: FakeClassifier | None = None,
     files: FakeRepositoryFileReader | None = None,
+    comments: FakeCommentReader | None = None,
 ) -> TriageService:
     return TriageService(
         FakePullRequestReader.serving(pull),
         files or FakeRepositoryFileReader(),
         classifier or FakeClassifier(verdict()),
+        comments or FakeCommentReader(),
         own_check=OWN_CHECK,
     )
 
@@ -142,3 +151,44 @@ async def test_the_record_round_trips_through_json_with_the_pull_request_body():
     record = await service(pull).triage(REPOSITORY, 7)
 
     assert TriageRecord.model_validate_json(record.model_dump_json()) == record
+
+
+@pytest.mark.parametrize(
+    ("comment", "expected_state", "expected_author"),
+    [
+        pytest.param(None, None, None, id="no-walkthrough"),
+        pytest.param(
+            MarkedComment(body=render_marker(review_state(approved=True)), author="mallory"),
+            review_state(approved=True),
+            "mallory",
+            id="recorded-whoever-wrote-it",
+        ),
+        pytest.param(
+            MarkedComment(body=f"{MARKER_PREFIX}not json -->", author="mallory"),
+            None,
+            None,
+            id="broken-marker-means-none",
+        ),
+    ],
+)
+async def test_records_the_previous_state_without_judging_it(
+    comment: MarkedComment | None, expected_state: object, expected_author: str | None
+):
+    comments = FakeCommentReader(comment)
+
+    record = await service(snapshot(), comments=comments).triage(REPOSITORY, 7)
+
+    assert (record.previous_state, record.previous_state_author) == (
+        expected_state,
+        expected_author,
+    )
+    assert comments.calls == [(REPOSITORY, 7, MARKER_PREFIX)]
+
+
+async def test_a_skipped_pull_request_reads_no_previous_state():
+    comments = FakeCommentReader(MarkedComment(body=render_marker(review_state()), author="x"))
+
+    record = await service(snapshot(draft=True), comments=comments).triage(REPOSITORY, 7)
+
+    assert record.previous_state is None
+    assert comments.calls == []

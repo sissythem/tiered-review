@@ -2,7 +2,16 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from tests.builders import HEAD_SHA, REPOSITORY, finding, report, snapshot, verdict
+from tests.builders import (
+    HEAD_SHA,
+    PATCH_ID,
+    REPOSITORY,
+    completed_review,
+    finding,
+    review_state,
+    snapshot,
+    verdict,
+)
 from tests.fakes import (
     FakeApprovalDismisser,
     FakeAutoMerger,
@@ -14,6 +23,7 @@ from tests.fakes import (
 )
 from tiered_review.core.decide import ReviewRun
 from tiered_review.core.errors import MalformedResponseError
+from tiered_review.core.incremental import PlanKind, ReviewPlan
 from tiered_review.core.models import (
     CheckConclusion,
     ClassifierVerdict,
@@ -22,14 +32,21 @@ from tiered_review.core.models import (
     Severity,
     Tier,
 )
-from tiered_review.core.posting import NOT_ALLOWED_NOTE, PostService
+from tiered_review.core.posting import (
+    NOT_ALLOWED_NOTE,
+    UNVERIFIED_APPROVAL,
+    UNVERIFIED_REVIEW,
+    PostService,
+)
 from tiered_review.core.protocols import AutoMergeResult
 from tiered_review.core.repo_config import Mode, RepoConfig
 from tiered_review.core.reviewing import ReviewRecord
 from tiered_review.core.tier import TriageResult
 from tiered_review.core.triage import SkipReason, TriageRecord
+from tiered_review.render.marker import find_state
 
 CHECK = "tiered-review"
+APP = "my-app[bot]"
 WITHDRAW = ["dismiss", "automerge off", "comment"]
 
 
@@ -54,6 +71,7 @@ class Harness:
             self.automerge,
             self.merger,
             check_name=CHECK,
+            app_login=APP,
         )
 
 
@@ -75,7 +93,7 @@ def triaged(
 
 
 def reviewed(*findings: Finding, head_sha: str = HEAD_SHA) -> ReviewRecord:
-    return ReviewRecord(head_sha=head_sha, run=ReviewRun.COMPLETED, report=report(*findings))
+    return completed_review(*findings, head_sha=head_sha)
 
 
 @pytest.mark.parametrize(
@@ -233,3 +251,86 @@ async def test_without_a_review_the_pull_request_goes_to_a_human():
         "simple: needs a human review",
     )
     assert check.summary == "- review did not run"
+
+
+PREVIOUS_HEAD = "c" * 40
+CARRY_OVER = ReviewPlan(kind=PlanKind.CARRY_OVER, reason="diff unchanged since the last approval")
+INCREMENTAL = ReviewPlan(
+    kind=PlanKind.INCREMENTAL, review_base=PREVIOUS_HEAD, reason="new commits since ccccccc"
+)
+
+
+def planned_after(
+    plan: ReviewPlan, *, author: str | None, approved: bool = True
+) -> tuple[TriageRecord, ReviewRecord]:
+    """A triage record carrying a previous marker by `author`, and a review planned from it."""
+    previous = review_state(patch_id=PATCH_ID, approved=approved).model_copy(
+        update={"head_sha": PREVIOUS_HEAD}
+    )
+    record = triaged().model_copy(
+        update={"previous_state": previous, "previous_state_author": author}
+    )
+    if plan.kind is PlanKind.CARRY_OVER:
+        review = ReviewRecord(
+            head_sha=HEAD_SHA, run=ReviewRun.CARRIED_OVER, plan=plan, patch_id=PATCH_ID
+        )
+    else:
+        review = completed_review().model_copy(update={"plan": plan})
+    return record, review
+
+
+async def test_a_genuine_carry_over_is_approved_and_recorded_in_the_marker():
+    harness = Harness()
+
+    record = await harness.service.post(*planned_after(CARRY_OVER, author="My-App[bot]"))
+
+    assert record.outcome is not None
+    assert record.outcome.approve
+    assert record.walkthrough is not None
+    assert "No new review: diff unchanged since the last approval" in record.walkthrough
+    state = find_state(record.walkthrough)
+    assert state is not None
+    assert (state.head_sha, state.patch_id, state.reviewed, state.approved) == (
+        HEAD_SHA,
+        PATCH_ID,
+        True,
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("plan", "author", "approved", "reason"),
+    [
+        pytest.param(CARRY_OVER, "mallory", True, UNVERIFIED_APPROVAL, id="forged-approval"),
+        pytest.param(CARRY_OVER, None, True, UNVERIFIED_APPROVAL, id="deleted-author"),
+        pytest.param(CARRY_OVER, APP, False, UNVERIFIED_APPROVAL, id="ours-but-not-approved"),
+        pytest.param(INCREMENTAL, "mallory", True, UNVERIFIED_REVIEW, id="forged-review-base"),
+    ],
+)
+async def test_a_plan_resting_on_a_marker_that_is_not_ours_never_approves(
+    plan: ReviewPlan, author: str | None, approved: bool, reason: str
+):
+    harness = Harness()
+
+    record = await harness.service.post(*planned_after(plan, author=author, approved=approved))
+
+    assert record.outcome is not None
+    assert not record.outcome.approve
+    assert record.outcome.conclusion is CheckConclusion.NEUTRAL
+    assert record.outcome.reasons[:2] == (reason, "review did not run")
+    assert record.walkthrough is not None
+    assert reason in record.walkthrough
+    state = find_state(record.walkthrough)
+    assert state is not None
+    assert (state.reviewed, state.approved) == (False, False)
+
+
+async def test_a_genuine_incremental_review_is_decided_on_its_findings():
+    harness = Harness()
+
+    record = await harness.service.post(*planned_after(INCREMENTAL, author=APP, approved=False))
+
+    assert record.outcome is not None
+    assert record.outcome.approve
+    assert record.walkthrough is not None
+    assert "Incremental review: new commits since ccccccc" in record.walkthrough

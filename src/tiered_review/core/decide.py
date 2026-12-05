@@ -29,6 +29,8 @@ from tiered_review.core.repo_config import Mode
 
 class ReviewRun(StrEnum):
     COMPLETED = "completed"
+    # The diff is unchanged since an approved review, so the model was not called again.
+    CARRIED_OVER = "carried_over"
     FAILED = "failed"
     SKIPPED_SECRETS = "skipped_secrets"
     NOT_RUN = "not_run"
@@ -74,6 +76,7 @@ class Outcome(Schema):
 # A lookup rather than a branch, so a new ReviewRun fails loudly until it has a reason.
 _RUN_REASONS: dict[ReviewRun, str | None] = {
     ReviewRun.COMPLETED: None,
+    ReviewRun.CARRIED_OVER: None,
     ReviewRun.FAILED: "review failed",
     ReviewRun.SKIPPED_SECRETS: "review skipped: possible secrets in the diff",
     ReviewRun.NOT_RUN: "review did not run",

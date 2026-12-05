@@ -64,11 +64,17 @@ def render_walkthrough(
     repository: str,
     mode_label: str,
     state: ReviewState,
+    scope: str | None = None,
+    carried_over: bool = False,
 ) -> str:
-    """The full comment body, ending with the marker that lets the next run find it."""
+    """The full comment body, ending with the marker that lets the next run find it.
+
+    `scope` says what this run reviewed and why; `carried_over` that it reused an approval.
+    """
     sections = (
         "### tiered-review",
-        _verdict_line(triage.tier, report, mode_label),
+        _verdict_line(triage.tier, report, mode_label, carried_over=carried_over),
+        _scope_section(scope),
         _reasons_section(triage),
         _classifier_section(triage.verdict),
         _changes_section(files),
@@ -79,8 +85,12 @@ def render_walkthrough(
     return "\n\n".join(section for section in sections if section) + "\n"
 
 
-def _verdict_line(tier: Tier, report: ReviewReport | None, mode_label: str) -> str:
+def _verdict_line(
+    tier: Tier, report: ReviewReport | None, mode_label: str, *, carried_over: bool
+) -> str:
     headline = f"**{tier.capitalize()}**"
+    if carried_over:
+        return f"{headline} · earlier approval carried over, the diff is unchanged"
     if report is None:
         return f"{headline} · triage only ({escape_markdown(mode_label)} mode)"
     counts = Counter(finding.severity for finding in report.findings)
@@ -91,6 +101,12 @@ def _verdict_line(tier: Tier, report: ReviewReport | None, mode_label: str) -> s
 def _count(number: int, severity: Severity) -> str:
     singular, plural = _SEVERITY_NOUNS[severity]
     return f"{number} {singular if number == 1 else plural}"
+
+
+def _scope_section(scope: str | None) -> str:
+    if scope is None:
+        return ""
+    return f"#### Review scope\n\n{escape_markdown(scope)}"
 
 
 def _reasons_section(triage: TriageResult) -> str:

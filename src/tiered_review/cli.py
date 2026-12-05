@@ -162,6 +162,9 @@ def review(
     workdir: Annotated[
         Path, typer.Option(help="The checkout of the pull request at the triaged head.")
     ] = Path(),
+    full_review: Annotated[
+        bool, typer.Option("--full-review", help="Review everything, ignoring the last run.")
+    ] = False,
     step_summary: Annotated[
         Path | None, typer.Option(envvar="GITHUB_STEP_SUMMARY", hidden=True)
     ] = None,
@@ -170,7 +173,7 @@ def review(
     # The record carries a failed review, and the post step decides what it means.
     triaged = _load_triage(triage_file)
     try:
-        record = _review(triaged, workdir)
+        record = _review(triaged, workdir, full_review=full_review)
     except TieredReviewError as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(1) from error
@@ -199,11 +202,11 @@ def _load_record[R: BaseModel](file: Path, model: type[R], noun: str) -> R:
         raise typer.Exit(1) from error
 
 
-def _review(triaged: TriageRecord, workdir: Path) -> ReviewRecord:
+def _review(triaged: TriageRecord, workdir: Path, *, full_review: bool) -> ReviewRecord:
     configure_logging(load_settings(LoggingSettings).format)
     settings = load_settings(ReviewerSettings)
     service = review_service(settings, triaged.config.models, workdir=workdir)
-    return asyncio.run(service.review(triaged, workdir))
+    return asyncio.run(service.review(triaged, workdir, full_review=full_review))
 
 
 def _review_outcome(record: ReviewRecord) -> str:

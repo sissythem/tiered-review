@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from tiered_review.adapters.claude_code import ClaudeCodeReviewer
-from tiered_review.adapters.git import GitHead
+from tiered_review.adapters.git import GitHead, GitHistory
 from tiered_review.adapters.github import GitHubReader, GitHubReviewWriter
 from tiered_review.adapters.process import AsyncioCommandRunner
 from tiered_review.adapters.secrets import GitleaksScanner, remove_sensitive_files
@@ -38,8 +38,8 @@ async def triage_service(
             timeout=classifier.timeout,
         ) as system_one,
     ):
-        # One GitHub reader serves both the pull request and the repository file protocols.
-        yield TriageService(reader, reader, system_one, own_check=own_check)
+        # One GitHub reader serves the pull request, repository file and comment protocols.
+        yield TriageService(reader, reader, system_one, reader, own_check=own_check)
 
 
 def review_service(
@@ -64,11 +64,14 @@ def review_service(
         AsyncioCommandRunner(dependency=Dependency.SECRET_SCANNER),
         gitleaks_bin=settings.gitleaks_bin,
     )
+    history = GitHistory(reviewer_runner)
     return ReviewService(
         reviewer,
         scanner,
         remove_sensitive=remove_sensitive_files,
         head_of=GitHead(reviewer_runner),
+        patch_id=history.patch_id,
+        is_ancestor=history.is_ancestor,
     )
 
 
@@ -86,5 +89,13 @@ async def post_service(
     ):
         # One writer serves every write protocol: comment, check, review, approvals and merging.
         yield PostService(
-            reader, writer, writer, writer, writer, writer, writer, check_name=check_name
+            reader,
+            writer,
+            writer,
+            writer,
+            writer,
+            writer,
+            writer,
+            check_name=check_name,
+            app_login=publisher.app_login,
         )

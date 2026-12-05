@@ -8,7 +8,12 @@ from loguru import logger
 from typer.testing import CliRunner
 
 from tests.builders import REPOSITORY, snapshot, verdict
-from tests.fakes import FakeClassifier, FakePullRequestReader, FakeRepositoryFileReader
+from tests.fakes import (
+    FakeClassifier,
+    FakeCommentReader,
+    FakePullRequestReader,
+    FakeRepositoryFileReader,
+)
 from tiered_review.benchmark import command
 from tiered_review.cli import app
 from tiered_review.core.triage import TriageService
@@ -30,7 +35,9 @@ def benchmark_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     ) -> AsyncGenerator[TriageService]:
         reader = FakePullRequestReader.serving(snapshot())
         classifier = FakeClassifier(verdict())
-        yield TriageService(reader, FakeRepositoryFileReader(), classifier, own_check=own_check)
+        yield TriageService(
+            reader, FakeRepositoryFileReader(), classifier, FakeCommentReader(), own_check=own_check
+        )
 
     monkeypatch.setattr(command, "triage_service", fake_factory)
     yield

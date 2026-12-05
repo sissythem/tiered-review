@@ -1,5 +1,8 @@
 """Post: turn the triage and review records into what humans see on the pull request.
 
+A review planned from the previous walkthrough's marker is honoured only when that marker is
+our own: anyone can paste a marker claiming an approval into a comment of theirs.
+
 The service only orchestrates. The outcome comes from `decide`, the walkthrough from the
 renderer, and every write goes through a protocol, so the whole flow runs against fakes.
 """
@@ -12,13 +15,13 @@ from tiered_review.core.decide import DecisionInput, Outcome, ReviewRun, decide
 from tiered_review.core.errors import Dependency, MalformedResponseError
 from tiered_review.core.findings import FindingsValidation, validate_findings
 from tiered_review.core.gates import evaluate_gates
+from tiered_review.core.incremental import PlanKind
 from tiered_review.core.injection import scan_for_injection
 from tiered_review.core.models import (
     CheckConclusion,
     CheckReport,
     Probability,
     PullRequestSnapshot,
-    ReviewReport,
     Schema,
 )
 from tiered_review.core.protocols import (
@@ -39,6 +42,8 @@ from tiered_review.render.marker import MARKER_PREFIX, ReviewState
 from tiered_review.render.walkthrough import render_walkthrough
 
 NOT_ALLOWED_NOTE = "auto-merge is disabled in the repository settings"
+UNVERIFIED_APPROVAL = "previous approval could not be verified"
+UNVERIFIED_REVIEW = "previous review could not be verified"
 DISMISS_MESSAGE = "A new tiered-review run supersedes this approval."
 
 _CHECK_TITLES = {
@@ -46,6 +51,14 @@ _CHECK_TITLES = {
     CheckConclusion.FAILURE: "blocking findings",
     CheckConclusion.NEUTRAL: "needs a human review",
 }
+
+_SCOPE_LABELS = {
+    PlanKind.FULL: "Full review",
+    PlanKind.INCREMENTAL: "Incremental review",
+    PlanKind.CARRY_OVER: "No new review",
+}
+# Runs after which the marker vouches for the head, so a later run may build on it.
+_VOUCHING_RUNS = frozenset({ReviewRun.COMPLETED, ReviewRun.CARRIED_OVER})
 
 
 class PostRecord(Schema):
@@ -72,7 +85,9 @@ class PostService:
         merger: Merger,
         *,
         check_name: str,
+        app_login: str,
     ) -> None:
+        """Publish under `check_name`. Only markers written by `app_login` are trusted."""
         self._reader = reader
         self._comments = comments
         self._checks = checks
@@ -81,6 +96,7 @@ class PostService:
         self._automerge = automerge
         self._merger = merger
         self._check_name = check_name
+        self._app_login = app_login.casefold()
 
     async def post(self, triage: TriageRecord, review: ReviewRecord | None) -> PostRecord:
         """Publish the outcome for the head commit both records describe.
@@ -97,11 +113,14 @@ class PostService:
             return PostRecord(stale=False)
         report = review.report if review is not None else None
         validation = validate_findings(report.findings if report else (), snapshot.files)
-        outcome = decide(self._facts(triage, triage.triage, review, snapshot, validation))
+        run = self._verified_run(triage, review)
+        outcome = decide(self._facts(triage, triage.triage, run.run, snapshot, validation))
+        if run.unverified is not None:
+            outcome = outcome.model_copy(update={"reasons": (run.unverified, *outcome.reasons)})
         walkthrough = _walkthrough(
             triage=triage,
             result=triage.triage,
-            report=report,
+            run=run,
             snapshot=snapshot,
             validation=validation,
             outcome=outcome,
@@ -117,6 +136,21 @@ class PostService:
             return record
         url, merge = await self._publish(snapshot, triage.triage, outcome, walkthrough, validation)
         return record.model_copy(update={"comment_url": url, "merge": merge})
+
+    def _verified_run(self, triage: TriageRecord, review: ReviewRecord | None) -> _VerifiedRun:
+        """The run to decide on, demoted when its plan rests on a marker that is not ours."""
+        if review is None:
+            return _VerifiedRun(run=ReviewRun.NOT_RUN)
+        if review.plan is None or review.plan.kind is PlanKind.FULL:
+            return _VerifiedRun(run=review.run, review=review)
+        carry_over = review.plan.kind is PlanKind.CARRY_OVER
+        previous, author = triage.previous_state, triage.previous_state_author
+        ours = author is not None and author.casefold() == self._app_login
+        # An incremental review needs a genuine earlier review; a carry-over, an approval.
+        if ours and previous is not None and (previous.approved or not carry_over):
+            return _VerifiedRun(run=review.run, review=review)
+        unverified = UNVERIFIED_APPROVAL if carry_over else UNVERIFIED_REVIEW
+        return _VerifiedRun(run=ReviewRun.NOT_RUN, review=review, unverified=unverified)
 
     async def _publish_skip(self, triage: TriageRecord) -> None:
         # A required check that never reports would block the pull request for good.
@@ -136,7 +170,7 @@ class PostService:
         self,
         triage: TriageRecord,
         result: TriageResult,
-        review: ReviewRecord | None,
+        run: ReviewRun,
         snapshot: PullRequestSnapshot,
         validation: FindingsValidation,
     ) -> DecisionInput:
@@ -145,7 +179,7 @@ class PostService:
         return DecisionInput(
             mode=triage.config.mode,
             tier=result.tier,
-            review_run=review.run if review is not None else ReviewRun.NOT_RUN,
+            review_run=run,
             findings=validation.kept,
             gate_blockers=blockers,
             injection_probability=self._injection_probability(snapshot, result),
@@ -219,20 +253,36 @@ def _is_stale(head_sha: str, triage: TriageRecord, review: ReviewRecord | None) 
     )
 
 
+class _VerifiedRun(Schema):
+    run: ReviewRun
+    review: ReviewRecord | None = None
+    unverified: Annotated[str | None, Field(description="Why the run was demoted")] = None
+
+    def scope(self) -> str | None:
+        """What this run covered and why, for humans."""
+        plan = self.review.plan if self.review is not None else None
+        if plan is None:
+            return None
+        scope = f"{_SCOPE_LABELS[plan.kind]}: {plan.reason}"
+        return scope if self.unverified is None else f"{scope}; {self.unverified}"
+
+
 def _walkthrough(
     *,
     triage: TriageRecord,
     result: TriageResult,
-    report: ReviewReport | None,
+    run: _VerifiedRun,
     snapshot: PullRequestSnapshot,
     validation: FindingsValidation,
     outcome: Outcome,
 ) -> str:
+    report = run.review.report if run.review is not None else None
     state = ReviewState(
         head_sha=snapshot.head_sha,
         base_sha=snapshot.base_sha,
         tier=result.tier,
-        reviewed=report is not None,
+        reviewed=run.run in _VOUCHING_RUNS,
+        patch_id=run.review.patch_id if run.review is not None else None,
         approved=outcome.approve,
     )
     # The walkthrough counts what was posted, not what the reviewer proposed.
@@ -244,6 +294,8 @@ def _walkthrough(
         repository=snapshot.repository,
         mode_label=str(triage.config.mode),
         state=state,
+        scope=run.scope(),
+        carried_over=run.run is ReviewRun.CARRIED_OVER,
     )
 
 
