@@ -10,12 +10,15 @@ on:
         description: The name of the check run this workflow publishes.
         type: string
         default: tiered-review
-      tool-ref:
+      image:
         description: >-
-          The ref of the tool to install. Empty means the commit this workflow file was read
-          from, so the caller's `uses: ...@<ref>` pins the tool as well.
+          The container image the jobs run in, with the tool, Claude Code, gitleaks and the
+          review plugin. Pin a version or a digest.
         type: string
-        default: ""
+        # Kept at the version in pyproject.toml; a release bump must update it too. A tag, not a
+        # digest, because the digest exists only once the release is built. The caller can pin
+        # one, and the jobs below take the image from here.
+        default: ghcr.io/sissythem/tiered-review:0.1.0
     secrets:
       openrouter-api-key:
         description: Key for the triage classifier on OpenRouter.
@@ -45,11 +48,6 @@ concurrency:
     || format('run-{0}', github.run_id) }}
   cancel-in-progress: true
 
-env:
-  # Where each job checks the tool out. job.workflow_repository and job.workflow_sha name this
-  # reusable workflow, not the caller's.
-  TOOL_DIR: .tiered-review
-
 jobs:
   command:
     name: Command
@@ -62,26 +60,20 @@ jobs:
       && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
       && contains(github.event.comment.body, '@tiered-review')
     runs-on: ubuntu-latest
+    container:
+      image: ${{ inputs.image }} # zizmor: ignore[unpinned-images]
+      # For a private image. A public image needs no credentials.
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 10
     permissions:
-      # Only to fetch the tool when its repository is private. Every write uses the App token.
-      contents: read
+      # Only to pull the image when it is private. Every write uses the App token.
+      packages: read
     outputs:
       action: ${{ steps.command.outputs.action }}
       number: ${{ steps.command.outputs.number }}
     steps:
-      - name: Check out the tool
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ inputs.tool-ref || job.workflow_sha }}
-          path: ${{ env.TOOL_DIR }}
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ">=0.13.0,<0.14.0"
-      - name: Install the tool
-        run: uv sync --locked --no-dev --project "$TOOL_DIR"
       - name: Mint the App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -96,7 +88,7 @@ jobs:
           TIERED_REVIEW_GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
           TIERED_REVIEW_GITHUB_APP_LOGIN: ${{ steps.app-token.outputs.app-slug }}[bot]
           TIERED_REVIEW_GITHUB_API_URL: ${{ github.api_url }}
-        run: uv run --no-sync --project "$TOOL_DIR" tiered-review command
+        run: tiered-review command
 
   # Same-repository pull requests only. A fork's pull request gets no secrets, so the run would
   # fail anyway, and running a fork's code in a job that holds secrets is unsafe. A comment
@@ -147,27 +139,23 @@ jobs:
     needs: resolve
     if: needs.resolve.outputs.same-repository == 'true'
     runs-on: ubuntu-latest
+    container:
+      image: ${{ inputs.image }} # zizmor: ignore[unpinned-images]
+      # For a private image. A public image needs no credentials.
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
       checks: read
+      # To pull the image when it is private.
+      packages: read
     outputs:
       skipped: ${{ steps.record.outputs.skipped }}
       head-sha: ${{ steps.record.outputs.head-sha }}
     steps:
-      - name: Check out the tool
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ inputs.tool-ref || job.workflow_sha }}
-          path: ${{ env.TOOL_DIR }}
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ">=0.13.0,<0.14.0"
-      - name: Install the tool
-        run: uv sync --locked --no-dev --project "$TOOL_DIR"
       - name: Triage
         env:
           TIERED_REVIEW_GITHUB_TOKEN: ${{ github.token }}
@@ -177,14 +165,19 @@ jobs:
           NUMBER: ${{ needs.resolve.outputs.number }}
           CHECK_NAME: ${{ inputs.check-name }}
         run: >-
-          uv run --no-sync --project "$TOOL_DIR" tiered-review triage
+          tiered-review triage
           --repository "$REPOSITORY" --number "$NUMBER" --own-check "$CHECK_NAME"
           --output triage.json
       - name: Read the outcome
         id: record
         run: |
-          echo "skipped=$(jq -r '.skipped // ""' triage.json)" >> "$GITHUB_OUTPUT"
-          echo "head-sha=$(jq -r '.snapshot.head_sha' triage.json)" >> "$GITHUB_OUTPUT"
+          # The image has Python but no jq.
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          record = json.load(open("triage.json"))
+          print(f"skipped={record.get('skipped') or ''}")
+          print(f"head-sha={record['snapshot']['head_sha']}")
+          PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tiered-review-triage
@@ -196,10 +189,18 @@ jobs:
     needs: [resolve, triage]
     if: needs.triage.outputs.skipped == ''
     runs-on: ubuntu-latest
-    # The review itself stops after 30 minutes; the rest is installing.
+    container:
+      image: ${{ inputs.image }} # zizmor: ignore[unpinned-images]
+      # For a private image. A public image needs no credentials.
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    # The review itself stops after 30 minutes; the rest is pulling the image and checking out.
     timeout-minutes: 45
     permissions:
       contents: read
+      # To pull the image when it is private.
+      packages: read
     steps:
       # The head triage read, not the event's: a push between the two must not be reviewed
       # under the older triage. Full history, because the review diffs base...head.
@@ -211,53 +212,24 @@ jobs:
           path: pull-request
           fetch-depth: 0
           persist-credentials: false
-      - name: Check out the tool
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ inputs.tool-ref || job.workflow_sha }}
-          path: ${{ env.TOOL_DIR }}
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ">=0.13.0,<0.14.0"
-      - name: Install the tool
-        run: uv sync --locked --no-dev --project "$TOOL_DIR"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      # The CLI version is pinned by the tool's lockfile. With install scripts off, the
-      # launcher is never linked, so the review calls the platform binary directly.
-      - name: Install Claude Code
-        run: npm ci --ignore-scripts --prefix "$TOOL_DIR/.github/claude-code"
-      - name: Install gitleaks
-        env:
-          VERSION: 8.30.1
-          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-        run: |
-          archive="gitleaks_${VERSION}_linux_x64.tar.gz"
-          curl -sSfL -o "$RUNNER_TEMP/$archive" \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/${archive}"
-          echo "$SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/gitleaks"
-          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tiered-review-triage
       - name: Review
         env:
           ANTHROPIC_API_KEY: ${{ secrets.anthropic-api-key }}
-          TIERED_REVIEW_REVIEWER_PLUGIN_DIR: ${{ github.workspace }}/${{ env.TOOL_DIR }}/plugin
-          TIERED_REVIEW_REVIEWER_CLAUDE_BIN: >-
-            ${{ github.workspace }}/${{ env.TOOL_DIR }}/.github/claude-code/node_modules/@anthropic-ai/claude-code-linux-x64/claude
-          TIERED_REVIEW_REVIEWER_GITLEAKS_BIN: ${{ runner.temp }}/gitleaks/gitleaks
           FULL_REVIEW: ${{ needs.resolve.outputs.full-review }}
+        # The image sets the plugin, Claude Code and gitleaks paths. The checkout belongs to
+        # the runner's user, so git is told to trust it for this step and the tools it starts,
+        # through command-line-scoped config rather than a written gitconfig.
         run: |
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory
+          export GIT_CONFIG_VALUE_0="$PWD/pull-request"
           args=(--triage triage.json --workdir pull-request --output review.json)
           if [ "$FULL_REVIEW" = true ]; then
             args+=(--full-review)
           fi
-          uv run --no-sync --project "$TOOL_DIR" tiered-review review "${args[@]}"
+          tiered-review review "${args[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tiered-review-review
@@ -271,23 +243,17 @@ jobs:
     # when a newer run cancelled this one: always() would let a superseded run post.
     if: ${{ !cancelled() && needs.triage.result == 'success' }}
     runs-on: ubuntu-latest
+    container:
+      image: ${{ inputs.image }} # zizmor: ignore[unpinned-images]
+      # For a private image. A public image needs no credentials.
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 10
     permissions:
-      # Only to fetch the tool when its repository is private. Every write uses the App token.
-      contents: read
+      # Only to pull the image when it is private. Every write uses the App token.
+      packages: read
     steps:
-      - name: Check out the tool
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ inputs.tool-ref || job.workflow_sha }}
-          path: ${{ env.TOOL_DIR }}
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: ">=0.13.0,<0.14.0"
-      - name: Install the tool
-        run: uv sync --locked --no-dev --project "$TOOL_DIR"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tiered-review-triage
@@ -301,7 +267,7 @@ jobs:
       - name: Choose the token's contents permission
         id: contents
         run: |
-          mode=$(jq -r '.config.mode' triage.json)
+          mode=$(python3 -c 'import json; print(json.load(open("triage.json"))["config"]["mode"])')
           echo "permission=$([ "$mode" = automerge ] && echo write || echo read)" >> "$GITHUB_OUTPUT"
       # Minted last, so the token lives no longer than the step that needs it. With no owner
       # or repositories given, it is scoped to this repository.
@@ -325,4 +291,4 @@ jobs:
           if [ -f review.json ]; then
             args+=(--review review.json)
           fi
-          uv run --no-sync --project "$TOOL_DIR" tiered-review post "${args[@]}"
+          tiered-review post "${args[@]}"

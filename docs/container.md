@@ -54,7 +54,7 @@ docker run --rm -v "$PWD:/work:ro" -w /work \
 
 ## In a GitHub Actions container job
 
-The image also works as a job's `container:`. The runner replaces the entrypoint and runs each step with the image's `bash`, and `tiered-review`, `claude`, `gitleaks` and `git` are on `PATH`. UID 1001 matches the user on GitHub-hosted runners, so steps can write to the workspace.
+The reusable workflow runs its `command`, `triage`, `review` and `post` jobs in the image, chosen by its `image` input; see [setup](setup.md). The image also works as any other job's `container:`. The runner replaces the entrypoint and runs each step with the image's `bash`, and `tiered-review`, `claude`, `gitleaks` and `git` are on `PATH`. UID 1001 matches the user on GitHub-hosted runners, so steps can write to the workspace.
 
 ```yaml
 jobs:
@@ -65,11 +65,9 @@ jobs:
       - run: tiered-review --version
 ```
 
-The reusable workflow does not use the image yet; it still installs the tools in each job.
-
 ## Versions
 
-The image version is the package version. Pushing a tag `vX.Y.Z` runs [`release.yml`](../.github/workflows/release.yml), which fails unless the tag matches `version` in `pyproject.toml`. So a release is: bump the version in a pull request, merge it, tag that commit and push the tag. The workflow pushes `:X.Y.Z` and `:latest` and creates a GitHub release with notes generated from the merged pull requests.
+The image version is the package version. Pushing a tag `vX.Y.Z` runs [`release.yml`](../.github/workflows/release.yml), which fails unless the tag matches `version` in `pyproject.toml`. So a release is: bump the version in a pull request, merge it, tag that commit and push the tag. The workflow pushes `:X.Y.Z` and `:latest` and creates a GitHub release with notes generated from the merged pull requests. The bump must also move the default of the `image` input in [`review.yml`](../.github/workflows/review.yml), so a workflow pinned to a release runs that release's image.
 
 Pin a version, or better a digest, rather than `latest`.
 

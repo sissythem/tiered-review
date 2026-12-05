@@ -16,14 +16,17 @@ jobs:
     # Off until the repository variable is set, which is done once the secrets and the
     # GitHub App are in place; without them every pull request would get a failing run.
     if: vars.TIERED_REVIEW_ENABLED == 'true'
-    # The local path runs the workflow and the tool from the pull request's own commit, so
-    # changes to either are tried on the pull request that makes them. The `$/` form zizmor
+    # The local path runs the workflow from the pull request's own commit, so changes to it are
+    # tried on the pull request that makes them. The tool comes from the workflow's default
+    # image, the latest release, so tool changes are tried once released. The `$/` form zizmor
     # prefers is not yet understood by actionlint.
     uses: ./.github/workflows/review.yml # zizmor: ignore[self-repository]
     permissions:
       contents: read
       pull-requests: read
       checks: read
+      # To pull the image while it is private.
+      packages: read
     secrets:
       openrouter-api-key: ${{ secrets.TIERED_REVIEW_OPENROUTER_API_KEY }}
       anthropic-api-key: ${{ secrets.TIERED_REVIEW_ANTHROPIC_API_KEY }}
