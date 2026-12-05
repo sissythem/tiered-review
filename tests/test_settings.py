@@ -5,6 +5,7 @@ from tiered_review.settings import (
     ClassifierSettings,
     GitHubSettings,
     LoggingSettings,
+    PublisherSettings,
     ReviewerSettings,
     SettingsError,
     load_settings,
@@ -17,6 +18,7 @@ def clean_environment(monkeypatch: pytest.MonkeyPatch):
     for name in (
         "TIERED_REVIEW_GITHUB_TOKEN",
         "TIERED_REVIEW_GITHUB_API_URL",
+        "TIERED_REVIEW_GITHUB_APP_LOGIN",
         "TIERED_REVIEW_CLASSIFIER_API_KEY",
         "TIERED_REVIEW_CLASSIFIER_TIMEOUT",
         "TIERED_REVIEW_LOG_FORMAT",
@@ -45,6 +47,7 @@ def test_reads_each_area_from_its_own_prefix(monkeypatch: pytest.MonkeyPatch):
     [
         (GitHubSettings, {}, "TIERED_REVIEW_GITHUB_TOKEN: Field required"),
         (ReviewerSettings, {}, "TIERED_REVIEW_REVIEWER_PLUGIN_DIR: Field required"),
+        (PublisherSettings, {}, "TIERED_REVIEW_GITHUB_APP_LOGIN: Field required"),
         (
             ClassifierSettings,
             {"TIERED_REVIEW_CLASSIFIER_API_KEY": "k", "TIERED_REVIEW_CLASSIFIER_TIMEOUT": "-1"},
@@ -54,7 +57,7 @@ def test_reads_each_area_from_its_own_prefix(monkeypatch: pytest.MonkeyPatch):
 )
 def test_a_missing_or_invalid_variable_is_named(
     monkeypatch: pytest.MonkeyPatch,
-    settings: type[GitHubSettings | ClassifierSettings | ReviewerSettings],
+    settings: type[GitHubSettings | ClassifierSettings | ReviewerSettings | PublisherSettings],
     variables: dict[str, str],
     named: str,
 ):

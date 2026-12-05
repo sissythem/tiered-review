@@ -6,16 +6,22 @@ from pathlib import Path
 
 from tiered_review.adapters.claude_code import ClaudeCodeReviewer
 from tiered_review.adapters.git import GitHead
-from tiered_review.adapters.github.reader import GitHubReader
+from tiered_review.adapters.github import GitHubReader, GitHubReviewWriter
 from tiered_review.adapters.process import AsyncioCommandRunner
 from tiered_review.adapters.secrets import GitleaksScanner, remove_sensitive_files
 from tiered_review.adapters.systemone import SystemOneClassifier
 from tiered_review.core.errors import Dependency
 from tiered_review.core.models import Tier
+from tiered_review.core.posting import PostService
 from tiered_review.core.repo_config import ReviewModels
 from tiered_review.core.reviewing import ReviewService
 from tiered_review.core.triage import TriageService
-from tiered_review.settings import ClassifierSettings, GitHubSettings, ReviewerSettings
+from tiered_review.settings import (
+    ClassifierSettings,
+    GitHubSettings,
+    PublisherSettings,
+    ReviewerSettings,
+)
 
 
 @asynccontextmanager
@@ -64,3 +70,21 @@ def review_service(
         remove_sensitive=remove_sensitive_files,
         head_of=GitHead(reviewer_runner),
     )
+
+
+@asynccontextmanager
+async def post_service(
+    github: GitHubSettings, publisher: PublisherSettings, *, check_name: str
+) -> AsyncGenerator[PostService]:
+    """Yield a post service whose HTTP clients are closed when the block exits."""
+    token = github.token.get_secret_value()
+    async with (
+        GitHubReader.connect(token, api_url=github.api_url) as reader,
+        GitHubReviewWriter.connect(
+            token, author_login=publisher.app_login, api_url=github.api_url
+        ) as writer,
+    ):
+        # One writer serves every write protocol: comment, check, review, approvals and merging.
+        yield PostService(
+            reader, writer, writer, writer, writer, writer, writer, check_name=check_name
+        )
