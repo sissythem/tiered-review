@@ -9,15 +9,31 @@ import yaml
 from loguru import logger
 from typer.testing import CliRunner
 
-from tests.builders import REPOSITORY, changed_file, snapshot, verdict
-from tests.fakes import FakeClassifier, FakePullRequestReader, FakeRepositoryFileReader
+from tests.builders import HEAD_SHA, REPOSITORY, changed_file, finding, report, snapshot, verdict
+from tests.fakes import (
+    FakeClassifier,
+    FakePullRequestReader,
+    FakeRepositoryFileReader,
+    FakeReviewer,
+    FakeSecretScanner,
+)
 from tiered_review import cli
 from tiered_review.cli import app
+from tiered_review.core.decide import ReviewRun
 from tiered_review.core.errors import Dependency, UpstreamError
-from tiered_review.core.models import PullRequestSnapshot
+from tiered_review.core.models import (
+    PullRequestSnapshot,
+    SecretLeak,
+    SecretScanResult,
+    Severity,
+    Tier,
+)
 from tiered_review.core.protocols import Classifier, PullRequestReader
-from tiered_review.core.triage import TriageService
-from tiered_review.settings import ClassifierSettings, GitHubSettings
+from tiered_review.core.repo_config import RepoConfig, ReviewModels
+from tiered_review.core.reviewing import ReviewRecord, ReviewService
+from tiered_review.core.tier import TriageResult
+from tiered_review.core.triage import TriageRecord, TriageService
+from tiered_review.settings import ClassifierSettings, GitHubSettings, ReviewerSettings
 
 runner = CliRunner()
 
@@ -182,3 +198,151 @@ def test_triage_names_a_missing_variable(monkeypatch: pytest.MonkeyPatch, tmp_pa
 
     assert result.exit_code == 1
     assert "TIERED_REVIEW_GITHUB_TOKEN: Field required" in result.stderr
+
+
+@pytest.fixture
+def review_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("TIERED_REVIEW_REVIEWER_PLUGIN_DIR", "/plugin")
+    monkeypatch.delenv("TIERED_REVIEW_LOG_FORMAT", raising=False)
+    yield
+    logger.remove()
+
+
+def serve_review(
+    monkeypatch: pytest.MonkeyPatch, reviewer: FakeReviewer, *, head: str = HEAD_SHA
+) -> FakeSecretScanner:
+    """Make the command build its service from fakes; return the scanner to inspect or break."""
+    scanner = FakeSecretScanner(SecretScanResult(leaks=()))
+
+    async def head_of(workdir: Path) -> str:
+        return head
+
+    def fake_factory(
+        settings: ReviewerSettings, models: ReviewModels, *, workdir: Path
+    ) -> ReviewService:
+        assert models == ReviewModels()
+        return ReviewService(
+            reviewer, scanner, remove_sensitive=lambda workdir: (), head_of=head_of
+        )
+
+    monkeypatch.setattr(cli, "review_service", fake_factory)
+    return scanner
+
+
+def write_triage(directory: Path) -> Path:
+    result = TriageResult(
+        tier=Tier.SIMPLE,
+        reasons=(),
+        verdict=None,
+        disqualifiers=(),
+        gate_blockers=(),
+        changed_lines=4,
+    )
+    record = TriageRecord(snapshot=snapshot(), config=RepoConfig(), triage=result)
+    file = directory / "triage.json"
+    file.write_text(record.model_dump_json(), encoding="utf-8")
+    return file
+
+
+def review_args(triage_file: Path, output: Path) -> list[str]:
+    return ["review", "--triage", str(triage_file), "--output", str(output)]
+
+
+@pytest.mark.usefixtures("review_env")
+def test_review_writes_the_record_and_the_step_summary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    findings = (finding(severity=Severity.BLOCKING), finding(), finding())
+    serve_review(monkeypatch, FakeReviewer(report(*findings)))
+    output, summary = tmp_path / "review.json", tmp_path / "summary.md"
+
+    result = runner.invoke(
+        app,
+        review_args(write_triage(tmp_path), output),
+        env={"GITHUB_STEP_SUMMARY": str(summary)},
+    )
+
+    assert result.exit_code == 0, result.output
+    outcome = "completed: 1 blocking, 2 suggestion, 0 nit, cost $0.02"
+    assert result.stdout == f"octo/widgets#7 review {outcome}\n"
+    written = ReviewRecord.model_validate_json(output.read_text(encoding="utf-8"))
+    assert written.report == report(*findings)
+    text = summary.read_text(encoding="utf-8")
+    assert text == f"### tiered-review review of octo/widgets#7\n\n**{outcome}** at `aaaaaaa`\n\n"
+
+
+@pytest.mark.usefixtures("review_env")
+def test_a_failed_review_is_recorded_and_exits_zero(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    error = UpstreamError(Dependency.REVIEWER, "claude exited with 1: overloaded")
+    serve_review(monkeypatch, FakeReviewer(report(), error=error))
+    output = tmp_path / "review.json"
+
+    result = runner.invoke(app, review_args(write_triage(tmp_path), output))
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == (
+        "octo/widgets#7 review failed (reviewer: claude exited with 1: overloaded)\n"
+    )
+    written = ReviewRecord.model_validate_json(output.read_text(encoding="utf-8"))
+    assert written.run is ReviewRun.FAILED
+
+
+@pytest.mark.usefixtures("review_env")
+def test_review_reports_possible_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    scanner = serve_review(monkeypatch, FakeReviewer(report()))
+    leak = SecretLeak(path="settings.py", line=3, rule="aws-access-token")
+    scanner.result = SecretScanResult(leaks=(leak,))
+
+    result = runner.invoke(app, review_args(write_triage(tmp_path), tmp_path / "review.json"))
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "octo/widgets#7 review skipped_secrets: 1 possible secrets\n"
+
+
+@pytest.mark.usefixtures("review_env")
+@pytest.mark.parametrize(
+    ("head", "scan_error", "message"),
+    [
+        ("c" * 40, None, "but triage read"),
+        (HEAD_SHA, UpstreamError(Dependency.SECRET_SCANNER, "gitleaks failed"), "gitleaks failed"),
+    ],
+    ids=["stale-checkout", "scanner-failed"],
+)
+def test_review_fails_the_job_when_it_cannot_trust_the_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    head: str,
+    scan_error: Exception | None,
+    message: str,
+):
+    scanner = serve_review(monkeypatch, FakeReviewer(report()), head=head)
+    scanner.error = scan_error
+    output = tmp_path / "review.json"
+
+    result = runner.invoke(app, review_args(write_triage(tmp_path), output))
+
+    assert result.exit_code == 1
+    assert message in result.stderr
+    assert not output.exists()
+
+
+@pytest.mark.usefixtures("review_env")
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [(None, "cannot read"), ('{"snapshot": {}}', "is not a triage record (")],
+    ids=["missing", "invalid"],
+)
+def test_review_rejects_bad_input(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: str | None, message: str
+):
+    serve_review(monkeypatch, FakeReviewer(report()))
+    triage_file = tmp_path / "triage.json"
+    if content is not None:
+        triage_file.write_text(content, encoding="utf-8")
+
+    result = runner.invoke(app, review_args(triage_file, tmp_path / "review.json"))
+
+    assert result.exit_code == 1
+    assert message in result.stderr
