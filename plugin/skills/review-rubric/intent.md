@@ -11,7 +11,7 @@ Does the diff do what the pull request says, and only that?
 ## Findings
 
 - **Undescribed change**: a behaviour the diff changes that the description does not mention. A silent change to a default, a public name or an error path is `blocking` when a caller would notice.
-- **Missing change**: something the description promises that the diff does not do, or does only in part.
+- **Missing change**: something the description promises that the diff does not do, or does only in part. It has no changed line of its own, so anchor it on the first changed line of the most relevant file and say in the body that it is about a missing change.
 - **Mismatch**: the diff does something, but not in the way the description says.
 
 ## Rules
