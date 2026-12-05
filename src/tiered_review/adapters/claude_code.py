@@ -1,24 +1,15 @@
 """Reviews a pull request by running Claude Code headless with the tiered-review plugin."""
 
-import asyncio
-import contextlib
 import os
 import re
-import signal
-from collections.abc import Generator, Mapping, Sequence
-from contextlib import contextmanager
-from dataclasses import dataclass
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Protocol
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from tiered_review.core.errors import (
-    Dependency,
-    MalformedResponseError,
-    UpstreamError,
-    UpstreamTimeoutError,
-)
+from tiered_review.adapters.process import CommandRunner, CompletedRun
+from tiered_review.core.errors import Dependency, MalformedResponseError, UpstreamError
 from tiered_review.core.models import (
     Dimension,
     Finding,
@@ -49,81 +40,6 @@ _INHERITED_VARIABLES = ("PATH", "HOME", "ANTHROPIC_API_KEY")
 _STDERR_TAIL = 500
 _REASON_LIMIT = 300
 _FENCED = re.compile(r"\A```(?:json)?[ \t]*\n(?P<body>.*)\n```\Z", re.DOTALL)
-
-
-@dataclass(frozen=True)
-class CompletedRun:
-    exit_code: int
-    stdout: str
-    stderr: str
-
-
-class CommandRunner(Protocol):
-    # The timeout bounds the child process, so it is a parameter rather than a cancel scope.
-    async def run(
-        self,
-        argv: Sequence[str],
-        *,
-        cwd: Path,
-        env: Mapping[str, str],
-        timeout: float,  # noqa: ASYNC109
-    ) -> CompletedRun:
-        """Run argv without a shell and wait for it to exit.
-
-        Raises UpstreamTimeoutError when it outlives the timeout, and UpstreamError when it
-        cannot be started.
-        """
-        ...
-
-
-class AsyncioCommandRunner:
-    """Runs the command in its own process group, so a timeout kills its children too."""
-
-    async def run(
-        self,
-        argv: Sequence[str],
-        *,
-        cwd: Path,
-        env: Mapping[str, str],
-        timeout: float,  # noqa: ASYNC109
-    ) -> CompletedRun:
-        with _process_errors(argv[0], timeout):
-            process = await asyncio.create_subprocess_exec(
-                *argv,
-                cwd=cwd,
-                env=dict(env),
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
-            )
-            try:
-                async with asyncio.timeout(timeout):
-                    stdout, stderr = await process.communicate()
-            except TimeoutError:
-                # The group may already be gone if it exited as the timer fired.
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
-                await process.wait()
-                raise
-        return CompletedRun(
-            exit_code=process.returncode if process.returncode is not None else -1,
-            stdout=stdout.decode(errors="replace"),
-            stderr=stderr.decode(errors="replace"),
-        )
-
-
-@contextmanager
-def _process_errors(program: str, timeout: float) -> Generator[None]:
-    try:
-        yield
-    # TimeoutError is an OSError, so it must be caught first.
-    except TimeoutError as error:
-        raise UpstreamTimeoutError(
-            Dependency.REVIEWER, f"{program} ran longer than {timeout:g}s"
-        ) from error
-    except OSError as error:
-        raise UpstreamError(Dependency.REVIEWER, f"could not start {program}: {error}") from error
 
 
 def build_argv(
