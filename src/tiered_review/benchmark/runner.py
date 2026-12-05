@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Iterable
 from typing import Annotated, Protocol, Self
 
+from loguru import logger
 from pydantic import Field, model_validator
 
 from tiered_review.benchmark.dataset import BenchmarkEntry
@@ -55,5 +56,6 @@ async def _triage_one(triager: Triager, entry: BenchmarkEntry) -> BenchmarkRow:
         # A measurement, not a review: one deleted pull request or rate-limited call must not
         # throw away the rest. The report counts every error row, so none goes unseen, and
         # anything other than our own errors is a bug and still stops the run.
+        logger.warning("{}#{} not triaged: {}", entry.repository, entry.number, error)
         return BenchmarkRow(entry=entry, error=str(error))
     return BenchmarkRow(entry=entry, record=record)
