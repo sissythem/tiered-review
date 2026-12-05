@@ -34,7 +34,7 @@ Each step is one or a few small pull requests. Back to the [README](../README.md
 ### Incremental reviews and commands
 20. Incremental reviews: a rebase with an unchanged diff carries the earlier outcome over, and new commits on a reviewed head are reviewed on their own (#26, #36, #38)
 21. Comment commands: `@tiered-review review`, `full review`, `pause`, `resume` and `help` (#41, #42)
-22. A versioned container image with the tool, Claude Code, gitleaks and the plugin, which the reusable workflow's jobs run in (#43, #44)
+22. A versioned container image with the tool, Claude Code, gitleaks and the plugin, which the reusable workflow's jobs run in (#43, #45)
 
 ### Showcase
 23. Benchmark: how often triage calls a complex pull request simple, and the cost of triage (#37)
