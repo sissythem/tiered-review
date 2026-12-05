@@ -1,4 +1,4 @@
-"""The outcome of a review: the `tiered-review/gate` conclusion, approval and auto-merge.
+"""The outcome of a review: the gate check's conclusion, approval and auto-merge.
 
 GitHub treats a `neutral` check as passing, which gives the three conclusions their meaning:
 - `failure`: the review found blocking problems, so the pull request must not merge yet;

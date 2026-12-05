@@ -90,13 +90,6 @@
           "minLength": 1,
           "title": "Complex",
           "type": "string"
-        },
-        "verifier": {
-          "default": "claude-haiku-5-5",
-          "description": "Claude model that checks findings",
-          "minLength": 1,
-          "title": "Verifier",
-          "type": "string"
         }
       },
       "title": "ReviewModels",
@@ -182,8 +175,7 @@
       "$ref": "#/$defs/ReviewModels",
       "default": {
         "simple": "claude-sonnet-5-5",
-        "complex": "claude-opus-5-5",
-        "verifier": "claude-haiku-5-5"
+        "complex": "claude-opus-5-5"
       },
       "description": "Claude models used for each kind of review"
     }

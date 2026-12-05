@@ -31,7 +31,6 @@ tier:
 models:
   simple: claude-sonnet-5-5
   complex: claude-opus-5-5
-  verifier: claude-haiku-5-5
 """
 
 

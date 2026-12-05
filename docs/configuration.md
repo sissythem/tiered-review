@@ -40,12 +40,11 @@ tier:
   threshold: 0.8
   max_changed_lines: 200
 
-# Claude models for each tier. `verifier` is accepted but not yet used: the
-# verifier agent runs on the complex model.
+# Claude models for each tier. On the complex tier the verifier agent runs on the
+# complex model too.
 models:
   simple: claude-sonnet-5-5
   complex: claude-opus-5-5
-  verifier: claude-haiku-5-5
 ```
 
 ## Checking a file

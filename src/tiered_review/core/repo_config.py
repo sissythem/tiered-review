@@ -41,9 +41,6 @@ class ReviewModels(Schema):
     complex: Annotated[str, Field(min_length=1, description="Claude model for complex reviews")] = (
         "claude-opus-5-5"
     )
-    verifier: Annotated[
-        str, Field(min_length=1, description="Claude model that checks findings")
-    ] = "claude-haiku-5-5"
 
 
 class PolicyConfig(Schema):
