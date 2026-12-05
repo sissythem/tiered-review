@@ -12,7 +12,6 @@ from pydantic import Field, model_validator
 from tiered_review.core.errors import UpstreamError
 from tiered_review.core.gates import evaluate_gates
 from tiered_review.core.models import (
-    ChangedFile,
     ClassifierVerdict,
     PullRequestSnapshot,
     Schema,
@@ -36,18 +35,15 @@ class SkipReason(StrEnum):
 class TriageRecord(Schema):
     """What triage decided about one pull request at one head commit. It is the job's artefact."""
 
-    repository: str
-    number: int
-    head_sha: str
-    base_sha: str
-    title: str
+    snapshot: Annotated[
+        PullRequestSnapshot, Field(description="The pull request as triage read it")
+    ]
     config: RepoConfig
     skipped: SkipReason | None = None
     triage: Annotated[TriageResult | None, Field(description="None when skipped")] = None
     classifier_error: Annotated[
         str | None, Field(description="Why the classifier gave no verdict, when it failed")
     ] = None
-    files: tuple[ChangedFile, ...]
 
     @model_validator(mode="after")
     def _skipped_or_triaged(self) -> Self:
@@ -130,14 +126,9 @@ def _record(
     classifier_error: str | None = None,
 ) -> TriageRecord:
     return TriageRecord(
-        repository=snapshot.repository,
-        number=snapshot.number,
-        head_sha=snapshot.head_sha,
-        base_sha=snapshot.base_sha,
-        title=snapshot.title,
+        snapshot=snapshot,
         config=config,
         skipped=skipped,
         triage=triage,
         classifier_error=classifier_error,
-        files=snapshot.files,
     )

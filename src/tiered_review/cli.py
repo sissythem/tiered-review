@@ -132,16 +132,16 @@ def _outcome(record: TriageRecord) -> tuple[str, tuple[str, ...]]:
 def _summary_line(record: TriageRecord) -> str:
     outcome, reasons = _outcome(record)
     detail = f": {'; '.join(reasons)}" if reasons else ""
-    return f"{record.repository}#{record.number} {outcome}{detail}"
+    return f"{record.snapshot.repository}#{record.snapshot.number} {outcome}{detail}"
 
 
 def _step_summary(record: TriageRecord) -> str:
     # The title is left out: it is the author's text, and the summary renders as markdown.
     outcome, reasons = _outcome(record)
     lines = (
-        f"### tiered-review triage of {record.repository}#{record.number}",
+        f"### tiered-review triage of {record.snapshot.repository}#{record.snapshot.number}",
         "",
-        f"**{outcome}** at `{record.head_sha[:7]}`",
+        f"**{outcome}** at `{record.snapshot.head_sha[:7]}`",
         *(f"- {reason}" for reason in reasons),
     )
     return "\n".join(lines) + "\n\n"
