@@ -1,0 +1,8 @@
+{
+  "name": "tiered-review-claude-code",
+  "private": true,
+  "description": "Pins the Claude Code CLI that CI uses to validate the plugin.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.332"
+  }
+}

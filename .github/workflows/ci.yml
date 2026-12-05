@@ -49,10 +49,38 @@ jobs:
         env:
           SKIP: no-commit-to-branch,ruff-check,ruff-format,pyright,lint-imports,pytest
 
+  plugin:
+    name: Validate the Claude Code plugin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: .github/claude-code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      # With install scripts off, the CLI's launcher is never linked to its native
+      # binary, so call the platform package's binary directly.
+      - name: Validate the marketplace and the plugin
+        env:
+          CLAUDE: ${{ github.workspace }}/.github/claude-code/node_modules/@anthropic-ai/claude-code-linux-x64/claude
+        working-directory: .
+        run: |
+          "$CLAUDE" --version
+          "$CLAUDE" plugin validate .
+          "$CLAUDE" plugin validate plugin
+
   ci-success:
     name: CI success
     if: always()
-    needs: [python, repo-checks]
+    needs: [python, repo-checks, plugin]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}

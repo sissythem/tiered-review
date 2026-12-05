@@ -1,0 +1,10 @@
+{
+  "name": "tiered-review",
+  "description": "Review agents and rubrics for tiered AI pull-request reviews.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Sissy Themeli"
+  },
+  "license": "MIT",
+  "keywords": ["code-review", "github", "pull-requests", "review-agents"]
+}
