@@ -83,7 +83,7 @@ async def test_decides_the_tier(
     assert record.triage is not None
     assert (record.triage.tier, record.triage.reasons) == (tier, reasons)
     assert record.classifier_error is None
-    assert record.files == pull.files
+    assert record.snapshot == pull
 
 
 async def test_a_classifier_outage_takes_the_careful_path_instead_of_failing():
@@ -112,7 +112,6 @@ async def test_reads_the_config_from_the_base_commit_never_the_head():
 
     assert files.calls == [(REPOSITORY, CONFIG_PATH, BASE_SHA)]
     assert record.config.mode is Mode.COMMENT
-    assert (record.head_sha, record.base_sha) == (HEAD_SHA, BASE_SHA)
 
 
 async def test_repository_rules_from_the_config_disqualify_paths():
@@ -134,14 +133,12 @@ async def test_a_broken_config_fails_the_job():
 
 def test_a_record_is_either_skipped_or_triaged():
     with pytest.raises(ValueError, match="either skipped or triaged"):
-        TriageRecord.model_validate(
-            {
-                "repository": REPOSITORY,
-                "number": 7,
-                "head_sha": HEAD_SHA,
-                "base_sha": BASE_SHA,
-                "title": "t",
-                "config": {},
-                "files": [],
-            }
-        )
+        TriageRecord.model_validate({"snapshot": snapshot().model_dump(mode="json"), "config": {}})
+
+
+async def test_the_record_round_trips_through_json_with_the_pull_request_body():
+    pull = snapshot().model_copy(update={"body": "Counts widgets from one, not zero."})
+
+    record = await service(pull).triage(REPOSITORY, 7)
+
+    assert TriageRecord.model_validate_json(record.model_dump_json()) == record

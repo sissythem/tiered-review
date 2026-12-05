@@ -5,7 +5,7 @@ from collections.abc import Iterator
 import pytest
 from loguru import logger
 
-from tests.builders import BASE_SHA, HEAD_SHA, REPOSITORY
+from tests.builders import REPOSITORY, snapshot
 from tiered_review.core.models import Tier
 from tiered_review.core.repo_config import RepoConfig
 from tiered_review.core.tier import TriageResult
@@ -21,14 +21,9 @@ def restore_logging() -> Iterator[None]:
 
 def record(**update: object) -> TriageRecord:
     base = TriageRecord(
-        repository=REPOSITORY,
-        number=7,
-        head_sha=HEAD_SHA,
-        base_sha=BASE_SHA,
-        title="Fix the widget count",
+        snapshot=snapshot(),
         config=RepoConfig(),
         skipped=SkipReason.DRAFT,
-        files=(),
     )
     return base.model_copy(update=update)
 
