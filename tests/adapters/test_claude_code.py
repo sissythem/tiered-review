@@ -76,8 +76,7 @@ class TestCommand:
             plugin_dir=PLUGIN,
             model=MODELS[tier],
             max_turns=TURNS[tier],
-            snapshot=snapshot(),
-            tier=tier,
+            request=request(tier),
         )
 
         assert argv == (
@@ -112,6 +111,16 @@ class TestCommand:
             "--permission-mode",
             "dontAsk",
         )
+
+    def test_an_incremental_review_diffs_from_the_previous_head(self) -> None:
+        previous_head = "c" * 40
+        incremental = request().model_copy(update={"review_base": previous_head})
+
+        argv = build_argv(
+            claude_bin="claude", plugin_dir=PLUGIN, model="m", max_turns=1, request=incremental
+        )
+
+        assert argv[2] == f"/tiered-review:review-pr {previous_head} {HEAD_SHA} complex"
 
     async def test_runs_in_the_checkout_with_the_timeout(self) -> None:
         runner = FakeCommandRunner(completed(envelope({"findings": [], "dimensions": []})))

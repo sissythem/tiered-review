@@ -167,6 +167,9 @@ class Finding(Schema):
 class ReviewRequest(Schema):
     snapshot: PullRequestSnapshot
     tier: Tier
+    review_base: Annotated[
+        str | None, Field(description="Commit to diff from; None means the pull request's base")
+    ] = None
 
 
 class ReviewReport(Schema):

@@ -134,8 +134,21 @@ def patched_file(
     )
 
 
-def review_state(*, tier: Tier = Tier.SIMPLE, reviewed: bool = True) -> ReviewState:
-    return ReviewState(head_sha=HEAD_SHA, base_sha=BASE_SHA, tier=tier, reviewed=reviewed)
+def review_state(
+    *,
+    tier: Tier = Tier.SIMPLE,
+    reviewed: bool = True,
+    patch_id: str | None = None,
+    approved: bool = False,
+) -> ReviewState:
+    return ReviewState(
+        head_sha=HEAD_SHA,
+        base_sha=BASE_SHA,
+        tier=tier,
+        reviewed=reviewed,
+        patch_id=patch_id,
+        approved=approved,
+    )
 
 
 def finding_at(path: str, title: str, *, severity: Severity = Severity.BLOCKING) -> Finding:
