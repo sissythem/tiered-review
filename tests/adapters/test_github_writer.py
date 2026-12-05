@@ -12,6 +12,7 @@ from tiered_review.adapters.github import GitHubWriter
 from tiered_review.adapters.github.writer import SUMMARY_LIMIT, TRUNCATION_MARKER
 from tiered_review.core.errors import UpstreamError
 from tiered_review.core.models import CheckConclusion, CheckReport
+from tiered_review.core.protocols import Reaction
 
 TOKEN = "ghs_secret-installation-token"
 API = "https://api.github.test"
@@ -229,3 +230,63 @@ async def test_a_summary_over_githubs_limit_is_truncated_with_a_marker(
 def test_a_check_report_concludes_only_success_failure_or_neutral(conclusion: CheckConclusion):
     with pytest.raises(ValidationError, match="cannot conclude"):
         report(conclusion=conclusion)
+
+
+LABELS = f"/repos/{REPOSITORY}/issues/7/labels"
+SKIP_LABEL_PATH = f"{LABELS}/tiered-review:skip"
+REACTIONS = f"/repos/{REPOSITORY}/issues/comments/42/reactions"
+
+
+async def test_a_plain_comment_is_posted_without_looking_for_ours(
+    script: Script, writer: GitHubWriter
+):
+    script.routes = {("POST", COMMENTS): [CREATED]}
+
+    assert await writer.post_comment(REPOSITORY, 7, body="Paused") == NEW_URL
+    assert script.calls() == [("POST", COMMENTS)]
+    assert script.body(0) == {"body": "Paused"}
+
+
+async def test_a_label_is_added_and_retried_on_a_server_error(script: Script, writer: GitHubWriter):
+    script.routes = {("POST", LABELS): [httpx.Response(502), ok([{"name": "tiered-review:skip"}])]}
+
+    await writer.add_label(REPOSITORY, 7, label="tiered-review:skip")
+
+    assert script.calls() == [("POST", LABELS), ("POST", LABELS)]
+    assert script.body(1) == {"labels": ["tiered-review:skip"]}
+
+
+@pytest.mark.parametrize("status", [200, 404])
+async def test_removing_a_label_succeeds_whether_or_not_it_was_there(
+    script: Script, writer: GitHubWriter, status: int
+):
+    script.routes = {("DELETE", SKIP_LABEL_PATH): [httpx.Response(status, json=[])]}
+
+    await writer.remove_label(REPOSITORY, 7, label="tiered-review:skip")
+
+    assert script.calls() == [("DELETE", SKIP_LABEL_PATH)]
+    assert script.requests[0].url.raw_path.endswith(b"/labels/tiered-review%3Askip")
+
+
+async def test_removing_a_label_fails_on_any_other_refusal(script: Script, writer: GitHubWriter):
+    script.routes = {("DELETE", SKIP_LABEL_PATH): [httpx.Response(403)]}
+
+    with pytest.raises(UpstreamError, match="HTTP 403"):
+        await writer.remove_label(REPOSITORY, 7, label="tiered-review:skip")
+
+
+async def test_a_reaction_is_sent_once_even_on_a_server_error(script: Script, writer: GitHubWriter):
+    script.routes = {("POST", REACTIONS): [httpx.Response(502), ok({"id": 1}, status=201)]}
+
+    with pytest.raises(UpstreamError, match="HTTP 502"):
+        await writer.add_reaction(REPOSITORY, 42, Reaction.EYES)
+
+    assert script.calls() == [("POST", REACTIONS)]
+
+
+async def test_a_reaction_names_its_content(script: Script, writer: GitHubWriter):
+    script.routes = {("POST", REACTIONS): [ok({"id": 1}, status=201)]}
+
+    await writer.add_reaction(REPOSITORY, 42, Reaction.EYES)
+
+    assert script.body(0) == {"content": "eyes"}

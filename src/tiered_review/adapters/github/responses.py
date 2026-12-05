@@ -225,7 +225,10 @@ class CommentDto(_Response):
 
 
 COMMENTS = TypeAdapter(tuple[CommentDto, ...])
+LABELS = TypeAdapter(tuple[_Label, ...])
 
 
-class CheckRunCreated(_Response):
+class Created(_Response):
+    """A check run or reaction GitHub created; only its id is read, to confirm the answer."""
+
     id: int
