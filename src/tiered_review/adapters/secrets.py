@@ -2,21 +2,15 @@
 
 import os
 import re
-from collections.abc import Generator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from tiered_review.adapters.claude_code import CommandRunner, CompletedRun
-from tiered_review.core.errors import (
-    Dependency,
-    MalformedResponseError,
-    UpstreamError,
-    UpstreamTimeoutError,
-)
+from tiered_review.adapters.process import CommandRunner, CompletedRun
+from tiered_review.core.errors import Dependency, MalformedResponseError, UpstreamError
 from tiered_review.core.models import SecretLeak, SecretScanResult
 
 # A leading "!" keeps a file that an earlier pattern would remove, as in a .gitignore.
@@ -108,24 +102,8 @@ class GitleaksScanner:
         )
         environment = {n: self._environ[n] for n in _INHERITED_VARIABLES if n in self._environ}
         environment["GITLEAKS_CONFIG_TOML"] = _DEFAULT_RULES
-        with _scanner_errors():
-            run = await self._runner.run(argv, cwd=workdir, env=environment, timeout=self._timeout)
+        run = await self._runner.run(argv, cwd=workdir, env=environment, timeout=self._timeout)
         return _parse(run)
-
-
-@contextmanager
-def _scanner_errors() -> Generator[None]:
-    """Name the scanner, not the shared runner's default dependency, as the one that failed."""
-    try:
-        yield
-    except UpstreamTimeoutError as error:
-        raise UpstreamTimeoutError(Dependency.SECRET_SCANNER, _message(error)) from error
-    except UpstreamError as error:
-        raise UpstreamError(Dependency.SECRET_SCANNER, _message(error)) from error
-
-
-def _message(error: UpstreamError) -> str:
-    return str(error).removeprefix(f"{error.dependency}: ")
 
 
 def _parse(run: CompletedRun) -> SecretScanResult:

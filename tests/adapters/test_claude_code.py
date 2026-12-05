@@ -1,18 +1,12 @@
 import json
-import sys
-import time
 from pathlib import Path
 
 import pytest
 
 from tests.builders import BASE_SHA, HEAD_SHA, finding, report, snapshot
 from tests.fakes import FakeCommandRunner
-from tiered_review.adapters.claude_code import (
-    AsyncioCommandRunner,
-    ClaudeCodeReviewer,
-    CompletedRun,
-    build_argv,
-)
+from tiered_review.adapters.claude_code import ClaudeCodeReviewer, build_argv
+from tiered_review.adapters.process import CompletedRun
 from tiered_review.core.errors import (
     Dependency,
     MalformedResponseError,
@@ -236,36 +230,3 @@ class TestRunFailures:
 
         with pytest.raises(UpstreamTimeoutError):
             await reviewer(runner).review(request())
-
-
-class TestAsyncioCommandRunner:
-    async def test_captures_the_exit_code_output_and_environment(self, tmp_path: Path) -> None:
-        script = (
-            "import os, sys; print(os.environ['ONLY']); print('oops', file=sys.stderr); sys.exit(3)"
-        )
-
-        run = await AsyncioCommandRunner().run(
-            [sys.executable, "-c", script], cwd=tmp_path, env={"ONLY": "this"}, timeout=10
-        )
-
-        assert run.exit_code == 3
-        assert run == CompletedRun(exit_code=3, stdout="this\n", stderr="oops\n")
-
-    async def test_kills_the_process_when_it_overruns(self, tmp_path: Path) -> None:
-        started = time.monotonic()
-
-        with pytest.raises(UpstreamTimeoutError, match=r"longer than 0\.2s"):
-            await AsyncioCommandRunner().run(
-                [sys.executable, "-c", "import time; time.sleep(30)"],
-                cwd=tmp_path,
-                env={},
-                timeout=0.2,
-            )
-
-        assert time.monotonic() - started < 5
-
-    async def test_a_missing_program_raises(self, tmp_path: Path) -> None:
-        with pytest.raises(UpstreamError, match="could not start"):
-            await AsyncioCommandRunner().run(
-                [str(tmp_path / "no-such-claude")], cwd=tmp_path, env={}, timeout=1
-            )

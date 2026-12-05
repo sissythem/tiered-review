@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tiered_review.adapters.claude_code import CommandRunner, CompletedRun
+from tiered_review.adapters.process import CommandRunner, CompletedRun
 from tiered_review.core.models import (
     CheckReport,
     ClassifierVerdict,

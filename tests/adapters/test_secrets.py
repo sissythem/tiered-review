@@ -8,13 +8,12 @@ import pytest
 
 from tests.builders import BASE_SHA, HEAD_SHA
 from tests.fakes import FakeCommandRunner
-from tiered_review.adapters.claude_code import AsyncioCommandRunner, CompletedRun
+from tiered_review.adapters.process import AsyncioCommandRunner, CompletedRun
 from tiered_review.adapters.secrets import GitleaksScanner, remove_sensitive_files
 from tiered_review.core.errors import (
     Dependency,
     MalformedResponseError,
     UpstreamError,
-    UpstreamTimeoutError,
 )
 from tiered_review.core.models import SecretLeak, SecretScanResult
 
@@ -142,32 +141,6 @@ class TestFailures:
         assert caught.value.dependency is Dependency.SECRET_SCANNER
         assert "AKIA" not in str(caught.value)
 
-    @pytest.mark.parametrize(
-        ("raised", "expected"),
-        [
-            pytest.param(
-                UpstreamTimeoutError(Dependency.REVIEWER, "gitleaks ran longer than 30s"),
-                UpstreamTimeoutError,
-                id="timeout",
-            ),
-            pytest.param(
-                UpstreamError(Dependency.REVIEWER, "could not start gitleaks: not found"),
-                UpstreamError,
-                id="missing-binary",
-            ),
-        ],
-    )
-    async def test_runner_failures_are_attributed_to_the_scanner(
-        self, raised: UpstreamError, expected: type[UpstreamError]
-    ) -> None:
-        runner = FakeCommandRunner(completed("[]"), error=raised)
-
-        with pytest.raises(expected) as caught:
-            await scan(runner)
-
-        assert type(caught.value) is expected
-        assert str(caught.value) == f"secret_scanner: {str(raised).removeprefix('reviewer: ')}"
-
 
 def touch(root: Path, *paths: str) -> None:
     for path in paths:
@@ -260,7 +233,8 @@ async def test_gitleaks_finds_a_committed_key_that_the_pull_request_tries_to_hid
     git(tmp_path, "commit", "--quiet", "-m", "add settings")
     head = git(tmp_path, "rev-parse", "HEAD")
 
-    scanner = GitleaksScanner(AsyncioCommandRunner(), timeout_seconds=60)
+    runner = AsyncioCommandRunner(dependency=Dependency.SECRET_SCANNER)
+    scanner = GitleaksScanner(runner, timeout_seconds=60)
     result = await scanner.scan(tmp_path, base, head)
 
     assert result.leaks == (SecretLeak(path="settings.py", line=1, rule="aws-access-token"),)
