@@ -1,6 +1,6 @@
 # Configuration
 
-A repository configures tiered-review in `.github/tiered-review.yml`. The file is read from the pull request's **base** branch, so a pull request cannot loosen its own review; a change to the file takes effect once it is merged. Without the file, every default below applies.
+A repository configures tiered-review in `.github/tiered-review.yml`. The file is read from the pull request's **base** branch, so a pull request cannot loosen its own review; a change to the file takes effect once it is merged. Without the file, every default below applies. Back to the [README](../README.md).
 
 Every field is optional. Unknown keys are rejected, so a typo fails loudly instead of being ignored.
 
@@ -20,7 +20,8 @@ context: |
   Payments service. Anything under src/ledger moves money.
 
 # Paths that rule out the simple tier. These rules are added to the built-in
-# ones (CI config, containers, infrastructure, auth, migrations, dependencies),
+# ones (CI config, code owners, containers, infrastructure, auth, migrations,
+# dependencies),
 # which cannot be removed. Patterns are globs matched against the whole path.
 policy:
   rules:
@@ -39,7 +40,8 @@ tier:
   threshold: 0.8
   max_changed_lines: 200
 
-# Claude models for each kind of review.
+# Claude models for each tier. `verifier` is accepted but not yet used: the
+# verifier agent runs on the complex model.
 models:
   simple: claude-sonnet-5-5
   complex: claude-opus-5-5
@@ -56,3 +58,24 @@ uv run tiered-review check-config --path src/ledger/a.py --path README.md
 `check-config` prints the effective configuration with the defaults filled in, and for each `--path` the rule that disqualifies it or `simple-eligible`. It exits 1 with the problem on stderr when the file is invalid.
 
 Editors that understand JSON Schema can validate the file against [`schema/tiered-review.schema.json`](../schema/tiered-review.schema.json).
+
+## Environment
+
+The workflow sets these for the CLI (`src/tiered_review/settings.py`). Set them yourself to run a command locally.
+
+| Variable | Used by | Default |
+|---|---|---|
+| `TIERED_REVIEW_GITHUB_TOKEN` | `triage`, `post`, `benchmark` | required |
+| `TIERED_REVIEW_GITHUB_API_URL` | `triage`, `post`, `benchmark` | `https://api.github.com` |
+| `TIERED_REVIEW_GITHUB_APP_LOGIN` | `post`: the token's own login, such as `my-app[bot]` | required |
+| `TIERED_REVIEW_CLASSIFIER_API_KEY` | `triage`, `benchmark` | required |
+| `TIERED_REVIEW_CLASSIFIER_BASE_URL` | `triage`, `benchmark` | `https://openrouter.ai/api/v1` |
+| `TIERED_REVIEW_CLASSIFIER_MODEL` | `triage`, `benchmark` | `~typesafe/jev-latest` |
+| `TIERED_REVIEW_CLASSIFIER_TIMEOUT` | `triage`, `benchmark`: seconds per request | `30` |
+| `TIERED_REVIEW_REVIEWER_PLUGIN_DIR` | `review`: the `plugin/` directory | required |
+| `TIERED_REVIEW_REVIEWER_CLAUDE_BIN` | `review` | `claude` |
+| `TIERED_REVIEW_REVIEWER_GITLEAKS_BIN` | `review` | `gitleaks` |
+| `TIERED_REVIEW_REVIEWER_SIMPLE_MAX_TURNS`, `..._COMPLEX_MAX_TURNS` | `review` | `20`, `60` |
+| `TIERED_REVIEW_REVIEWER_TIMEOUT_SECONDS` | `review`: the whole run | `1800` |
+| `ANTHROPIC_API_KEY` | `review`, passed to Claude Code | required |
+| `TIERED_REVIEW_LOG_FORMAT` | `triage`, `review`, `post`, `benchmark` | `text` (or `json`) |

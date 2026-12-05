@@ -21,7 +21,7 @@ Most pull requests don't need the same review. A typo fix and a change to the de
 
 ```mermaid
 flowchart LR
-  A[Pull request] --> B{Bot or draft?}
+  A[Pull request] --> B{Bot, draft or<br/>skip label?}
   B -- yes --> Z[Skip]
   B -- no --> C[Triage<br/>calibrated classifier]
   C --> D{Tier}
@@ -35,24 +35,66 @@ flowchart LR
   Q -- yes --> F
 ```
 
-- **Triage** asks a [System One](https://docs.typesafe.ai) classifier (Jev) typed questions about the pull request and gets back calibrated probabilities, not free text. The tier is decided in code: a pull request is simple only if the classifier is confident *and* no risky path changed *and* it is small. Anything uncertain is complex.
-- **Review** runs Claude Code with focused subagents (intent, correctness, tests, standards, design and more). They read the repository, not only the diff.
-- **Posting** is deterministic code, not the model: it validates findings, writes a walkthrough comment and inline comments, and decides whether to approve.
+## What a run looks like
 
-## Quick start
+On a pull request that changes CI config, triage picks the complex tier and the review finds one blocking problem. Its walkthrough comment, shortened from [the golden test file](tests/render/golden/walkthrough.md):
 
-1. Create a GitHub App, install it on the repository and store its ID and private key as secrets.
-2. Store an OpenRouter key and an Anthropic key as secrets, ideally dedicated keys with spend limits.
-3. Add a workflow that calls [`review.yml`](.github/workflows/review.yml) on `pull_request`, and a `.github/tiered-review.yml` with `mode: shadow`.
-4. Raise the mode as the results earn trust: `shadow`, `comment`, `approve`, `automerge`.
+```markdown
+### tiered-review
 
-[Setup](docs/setup.md) walks through each step, with the workflow to copy.
+**Complex** · reviewed by claude-sonnet-5-5 · 1 blocking, 1 suggestion, 1 nit
+
+#### Why this tier
+
+- risk low only 0.62 (needs 0.80)
+- .github/ci.yml touches CI
+
+#### Classifier
+
+| Question | Answer | P |
+|---|---|---|
+| review effort | light | 0.91 |
+| risk | low | 0.91 |
+| safe lane | yes | 0.93 |
+| reviewer injection | no | 0.99 |
+
+#### Findings
+
+Blocking:
+
+- src/app.py:12 Count is off by one
+```
+
+The findings also go on the diff as inline comments, and a check run carries the conclusion: `failure` here, so the pull request cannot merge until the finding is fixed.
+
+## How it works
+
+- **Triage** asks a [System One](https://docs.typesafe.ai) classifier (Jev) typed questions and gets calibrated probabilities back, not free text.
+- **The tier is decided in code.** A pull request is simple only if the classifier is confident, no risky path changed, no gate objects and the diff is small. Anything uncertain is complex.
+- **Review** runs Claude Code headless with one subagent per dimension (intent, correctness, tests, standards, design and more), read-only, through the plugin in [`plugin/`](plugin/README.md).
+- **Posting is deterministic.** Code validates the findings against the diff, writes the walkthrough and inline comments, and decides the check, approval and auto-merge.
+- **Three jobs** keep the tokens apart: the job that runs the model holds no write token. See [architecture](docs/architecture.md).
+- **Configuration** lives in `.github/tiered-review.yml`, read from the base branch. See [configuration](docs/configuration.md).
+
+## Using it
+
+- **On GitHub.** Call the reusable workflow [`review.yml`](.github/workflows/review.yml) from a `pull_request` workflow, with a GitHub App and two API keys. Start in `shadow` mode and raise it as the results earn trust: `shadow`, `comment`, `approve`, `automerge`. [Setup](docs/setup.md) walks through it.
+- **In Claude Code.** The plugin runs on its own: `/tiered-review:review-pr <base> <head> <simple|complex>`. See the [plugin README](plugin/README.md).
+- **From the command line.**
+  - `uv run tiered-review check-config --path src/auth/login.py` validates a config file and shows which paths rule out the simple tier.
+  - `uv run tiered-review benchmark benchmarks/sample.jsonl` measures how often triage calls a complex pull request simple. See [benchmarks](benchmarks/README.md).
+
+## Safety
+
+- The model never decides: code validates its findings and alone decides approval and auto-merge. Anything the review cannot vouch for goes to a human.
+- The review agent gets read-only tools, a minimal environment and no GitHub token. Secrets are scanned for before it runs and redacted from what it writes.
+- The config is read from the base branch, risky paths can never be simple, complex pull requests are never auto-merged, and fork pull requests are not run.
+
+What is defended and what is not: [security](docs/security.md).
 
 ## Status
 
-Early development. See the [roadmap](docs/roadmap.md).
-
-What the tool defends against, and what it does not: [security](docs/security.md).
+Every step up to auto-merge and the prompt-injection defence is merged, and the tool is ready to run in `shadow` mode. It has not yet run against the real GitHub, OpenRouter and Anthropic APIs: the adapters are tested against mocked HTTP responses and the services against in-memory fakes. The [roadmap](docs/roadmap.md) lists what remains.
 
 ## Development
 
