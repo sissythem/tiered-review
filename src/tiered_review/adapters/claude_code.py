@@ -1,7 +1,9 @@
 """Reviews a pull request by running Claude Code headless with the tiered-review plugin."""
 
+import json
 import os
 import re
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated
@@ -19,24 +21,46 @@ from tiered_review.core.models import (
     Tier,
 )
 
-# The agent only reads: the checkout, the git history and its own environment.
+# The agent reads the checkout, the git history and the two variables holding the pull
+# request's text, nothing more. `Read` rules also govern Grep and Glob, whose own path rules
+# Claude Code does not match. The plugin's rubrics are reached through `--add-dir`.
 ALLOWED_TOOLS = (
-    "Read",
-    "Grep",
-    "Glob",
+    "Read(./**)",
     "Bash(git diff *)",
     "Bash(git log *)",
     "Bash(git show *)",
     "Bash(git blame *)",
-    "Bash(printenv *)",
+    "Bash(printenv TIERED_REVIEW_PR_TITLE)",
+    "Bash(printenv TIERED_REVIEW_PR_BODY)",
     "Agent",
 )
-DISALLOWED_TOOLS = ("WebFetch", "WebSearch", "Write", "Edit")
+# Deny beats allow, and Claude Code also applies `Read` denials to the shell commands it
+# recognises as reading files, such as `cat`. /proc holds every process's environment, and
+# with it the API key. `~` is the throwaway home `review` creates, not the runner's.
+DISALLOWED_TOOLS = (
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "Edit",
+    "Read(//proc/**)",
+    "Read(//sys/**)",
+    "Read(//etc/**)",
+    "Read(~/**)",
+    "Bash(env *)",
+    "Bash(printenv)",
+    "Bash(printenv ANTHROPIC_API_KEY)",
+)
+# Makes the file tools, and the read-only shell commands Claude Code runs unprompted, refuse
+# any path outside the working directories, whatever the rules above say.
+SETTINGS = json.dumps(
+    {"permissions": {"blockReadsOutsideWorkingDirectories": True}}, separators=(",", ":")
+)
 # dontAsk denies every call no allow rule covers, as nobody is there to answer a prompt.
 PERMISSION_MODE = "dontAsk"
-# Only these reach the agent. GitHub tokens stay out on purpose: the agent reads untrusted
-# code and text from the pull request, and anything in its environment could be exfiltrated.
-_INHERITED_VARIABLES = ("PATH", "HOME", "ANTHROPIC_API_KEY")
+# Only these reach the agent: an allow list, so GitHub, Actions and classifier tokens stay
+# out. The agent reads untrusted code and text, and anything in its environment could be
+# exfiltrated. The Anthropic key is the one secret it cannot run without.
+_INHERITED_VARIABLES = ("PATH", "ANTHROPIC_API_KEY")
 _STDERR_TAIL = 500
 _REASON_LIMIT = 300
 _FENCED = re.compile(r"\A```(?:json)?[ \t]*\n(?P<body>.*)\n```\Z", re.DOTALL)
@@ -71,6 +95,10 @@ def build_argv(
         "--no-session-persistence",
         "--plugin-dir",
         str(plugin_dir),
+        "--add-dir",
+        str(plugin_dir),
+        "--settings",
+        SETTINGS,
         "--model",
         model,
         "--max-turns",
@@ -81,10 +109,15 @@ def build_argv(
 
 
 def build_environment(
-    inherited: Mapping[str, str], snapshot: PullRequestSnapshot
+    inherited: Mapping[str, str], snapshot: PullRequestSnapshot, *, home: Path
 ) -> dict[str, str]:
-    """A minimal environment: what the CLI needs to run, plus the pull request's text."""
+    """A minimal environment: what the CLI needs to run, plus the pull request's text.
+
+    `home` replaces the runner's home, whose dotfiles and runner directories the agent has no
+    business reading. It also keeps the `~/**` deny rule clear of a checkout under the home.
+    """
     environment = {name: inherited[name] for name in _INHERITED_VARIABLES if name in inherited}
+    environment["HOME"] = str(home)
     environment["TIERED_REVIEW_PR_TITLE"] = snapshot.title
     environment["TIERED_REVIEW_PR_BODY"] = snapshot.body
     return environment
@@ -152,12 +185,13 @@ class ClaudeCodeReviewer:
             max_turns=self._max_turns[request.tier],
             request=request,
         )
-        run = await self._runner.run(
-            argv,
-            cwd=self._workdir,
-            env=build_environment(self._environ, request.snapshot),
-            timeout=self._timeout,
-        )
+        with tempfile.TemporaryDirectory(prefix="tiered-review-home-") as home:
+            run = await self._runner.run(
+                argv,
+                cwd=self._workdir,
+                env=build_environment(self._environ, request.snapshot, home=Path(home)),
+                timeout=self._timeout,
+            )
         envelope = _envelope(run)
         review = _review(envelope)
         return ReviewReport(findings=review.findings, model=model, cost_usd=envelope.total_cost_usd)

@@ -2,7 +2,7 @@
 description: Review a pull request diff by dimension with the tiered-review agents and print the findings as one JSON object.
 argument-hint: <base-sha> <head-sha> <simple|complex>
 arguments: [base, head, tier]
-allowed-tools: Agent Task Read Grep Glob Bash(git diff:*) Bash(git log:*) Bash(git show:*) Bash(printenv:*)
+allowed-tools: Agent Task Read(./**) Bash(git diff *) Bash(git log *) Bash(git show *) Bash(printenv TIERED_REVIEW_PR_TITLE) Bash(printenv TIERED_REVIEW_PR_BODY)
 ---
 
 # Review a pull request

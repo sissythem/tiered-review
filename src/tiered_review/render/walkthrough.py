@@ -1,7 +1,8 @@
 """The walkthrough: one sticky comment per pull request, the human summary and the audit record.
 
 Paths, titles and model names come from outside this tool, so every one goes through
-`escape_markdown` before it reaches a table or a line.
+`escape_markdown` before it reaches a table or a line. Finding titles are written by the model,
+so credential-shaped strings are redacted from them first.
 """
 
 from collections import Counter
@@ -17,6 +18,7 @@ from tiered_review.core.models import (
     Severity,
     Tier,
 )
+from tiered_review.core.redaction import redact_secrets
 from tiered_review.core.tier import TriageResult
 from tiered_review.render.marker import ReviewState, render_marker
 
@@ -151,7 +153,8 @@ def _finding_link(finding: Finding, repository: str, head_sha: str) -> str:
     lines = f"L{finding.start_line}-L{finding.end_line}"
     url = f"https://github.com/{repository}/blob/{head_sha}/{quote(finding.path)}#{lines}"
     location = escape_markdown(f"{finding.path}:{finding.start_line}").replace("]", "\\]")
-    return f"[{location}]({url}) {escape_markdown(finding.title)}"
+    title, _ = redact_secrets(finding.title)
+    return f"[{location}]({url}) {escape_markdown(title)}"
 
 
 def _audit_section(

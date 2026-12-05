@@ -159,3 +159,12 @@ def test_the_marker_comes_last():
     text = render()
 
     assert text.endswith(render_marker(review_state(reviewed=False)) + "\n")
+
+
+def test_a_credential_in_a_blocking_title_is_redacted():
+    token = "sk-ant-api03-" + "a1B2c3D4" * 5
+
+    text = render(review=report(finding_at("src/app.py", f"Key {token} is hard-coded")))
+
+    assert token not in text
+    assert "Key [redacted] is hard-coded" in text
