@@ -1,6 +1,6 @@
 # Security
 
-`tiered-review` lets an AI review pull requests and, for the simple tier, approve and auto-merge them. This page says what that puts at risk, what stops the obvious attacks, and what does not.
+`tiered-review` lets an AI review pull requests and, for the simple tier, approve and auto-merge them. This page says what that puts at risk, what stops the obvious attacks, and what does not. Back to the [README](../README.md); the jobs and modules named here are described in [architecture](architecture.md).
 
 ## What is worth protecting
 
@@ -40,13 +40,21 @@
 
 **Only our own comment is edited.** The walkthrough comment is found by a hidden marker, but only a comment by the tool's own login is ever updated (`adapters/github/writer.py`). Pasting the marker into a human comment does not hand it over.
 
-**Same-repository pull requests only.** The workflow is meant to run only for pull requests whose head is in the same repository, so a fork never reaches a job with secrets. The reusable workflow lands in a later step; until then this is a requirement on whoever wires the tool up.
+**Each job holds only what it needs.** The reusable workflow ([`review.yml`](../.github/workflows/review.yml)) starts from `permissions: {}` and grants each job its own:
+
+- *Triage* reads the pull request with the workflow's `GITHUB_TOKEN` (`contents`, `pull-requests` and `checks`, all read) and holds the OpenRouter key. It checks out only the tool, never the pull request.
+- *Review* is the only job that checks out the author's code, and the only one that runs a model over it. It has `contents: read`, and holds the Anthropic key and nothing else.
+- *Post* mints the GitHub App token in the step before it is used, scoped to the repository, with `contents: write` only in `automerge` mode. It checks out only the tool.
+
+Every checkout uses `persist-credentials: false`, so no token is left in `.git/config` for the agent to read. A newer push cancels the run before it, and the post step re-reads the head and writes nothing if it has moved.
+
+**Same-repository pull requests only.** The triage job runs only when `github.event.pull_request.head.repo.full_name == github.repository`, and the other two need it to succeed, so a fork's pull request never reaches a job that holds secrets.
 
 ## What is not defended
 
 - **A determined injection.** Regexes catch common phrasings and cheap obfuscation. Paraphrases, other languages, instructions spread over several lines of a diff, or text hidden in a file whose patch GitHub omits (binary or very large) will get past them. Confusable letters from other scripts, such as Cyrillic "а" for Latin "a", are not folded by NFKC. The classifier is the second net, and it can miss too.
 - **Suppressed findings on a complex pull request.** An injection that gets through can make the reviewer miss real problems. That is why a complex pull request is never auto-merged, and a human still merges it.
-- **A determined exfiltration.** The Anthropic key is still in the agent's process, and Bash rules match command text, not programs: Claude Code says plainly that a deny rule is not a boundary around a program run another way. An injection that gets through might still find a route to the key, and then encode it (base64, reversed, split across findings) so the redaction does not recognise it. Secrets in formats the table does not know also get through. So give the reviewer a dedicated, spend-limited key that is cheap to rotate, and check out with `persist-credentials: false` so no GitHub token is left in `.git/config` inside the checkout the agent can read.
+- **A determined exfiltration.** The Anthropic key is still in the agent's process, and Bash rules match command text, not programs: Claude Code says plainly that a deny rule is not a boundary around a program run another way. An injection that gets through might still find a route to the key, and then encode it (base64, reversed, split across findings) so the redaction does not recognise it. Secrets in formats the table does not know also get through. So give the reviewer a dedicated, spend-limited key that is cheap to rotate.
 - **A malicious maintainer.** Someone who can edit the base branch can change the config, the policy and this tool.
 - **Gaps in gitleaks.** Secrets its default rules do not recognise reach the model.
 

@@ -1,6 +1,6 @@
 # Setting up tiered-review on a repository
 
-tiered-review runs as a reusable GitHub Actions workflow, [`review.yml`](../.github/workflows/review.yml). It needs a GitHub App to post as, two API keys, a small caller workflow and, optionally, a config file. Allow about twenty minutes.
+tiered-review runs as a reusable GitHub Actions workflow, [`review.yml`](../.github/workflows/review.yml). It needs a GitHub App to post as, two API keys, a small caller workflow and, optionally, a config file. Allow about twenty minutes. Back to the [README](../README.md).
 
 ## 1. Create a GitHub App
 
@@ -13,7 +13,7 @@ The App is the identity that comments, approves and merges. Using an App rather 
 
    | Permission    | Access         | Used to                                                        |
    | ------------- | -------------- | -------------------------------------------------------------- |
-   | Checks        | Read and write | publish the `tiered-review` check                              |
+   | Checks        | Read and write | publish the check run, named by the `check-name` input         |
    | Contents      | Read-only      | (read and write for the `automerge` mode, which merges)        |
    | Metadata      | Read-only      | required by GitHub                                             |
    | Pull requests | Read and write | post the walkthrough and inline review, approve, set auto-merge |
@@ -76,7 +76,7 @@ version: 1
 mode: shadow
 ```
 
-Every field is described in [configuration](configuration.md). The file is read from the base branch, so it takes effect once merged.
+Every field is described in [configuration](configuration.md), and what each job holds in [architecture](architecture.md). The file is read from the base branch, so it takes effect once merged.
 
 ## 4. Optional repository settings
 

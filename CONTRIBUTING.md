@@ -1,5 +1,7 @@
 # Contributing
 
+Back to the [README](README.md). How the code is laid out is in [architecture](docs/architecture.md).
+
 ## Workflow
 
 - Branch from `main`; `main` is protected.
