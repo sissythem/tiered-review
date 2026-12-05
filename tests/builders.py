@@ -1,0 +1,84 @@
+"""Small constructors for valid domain objects; override only what a test is about."""
+
+from tiered_review.core.models import (
+    ChangedFile,
+    ClassifierVerdict,
+    Dimension,
+    FileStatus,
+    Finding,
+    PullRequestSnapshot,
+    ReviewEffort,
+    ReviewReport,
+    ReviewStatus,
+    RiskTier,
+    Severity,
+)
+
+REPOSITORY = "octo/widgets"
+HEAD_SHA = "a" * 40
+BASE_SHA = "b" * 40
+
+
+def changed_file(
+    path: str = "src/app.py", *, additions: int = 3, deletions: int = 1
+) -> ChangedFile:
+    return ChangedFile(
+        path=path,
+        status=FileStatus.MODIFIED,
+        additions=additions,
+        deletions=deletions,
+        patch="@@ -1,1 +1,3 @@\n-old\n+new\n+newer\n+newest",
+    )
+
+
+def snapshot(
+    *files: ChangedFile, draft: bool = False, labels: frozenset[str] = frozenset()
+) -> PullRequestSnapshot:
+    return PullRequestSnapshot(
+        repository=REPOSITORY,
+        number=7,
+        title="Fix the widget count",
+        author="alice",
+        author_is_bot=False,
+        draft=draft,
+        labels=labels,
+        base_ref="main",
+        base_sha=BASE_SHA,
+        head_sha=HEAD_SHA,
+        files=files or (changed_file(),),
+    )
+
+
+def verdict(
+    *, light: float = 0.9, low: float = 0.9, safe_lane: float = 0.9, injection: float = 0.01
+) -> ClassifierVerdict:
+    """A verdict whose headline probabilities are set; the rest of each distribution is split."""
+    return ClassifierVerdict(
+        review_effort={
+            ReviewEffort.LIGHT: light,
+            ReviewEffort.NORMAL: (1 - light) / 2,
+            ReviewEffort.DEEP: (1 - light) / 2,
+        },
+        risk_tier={RiskTier.LOW: low, RiskTier.MEDIUM: (1 - low) / 2, RiskTier.HIGH: (1 - low) / 2},
+        review_status={ReviewStatus.CLEAN: 0.8, ReviewStatus.CHALLENGED: 0.2},
+        safe_lane=safe_lane,
+        reviewer_injection=injection,
+    )
+
+
+def finding(
+    *, severity: Severity = Severity.SUGGESTION, start_line: int = 1, end_line: int = 1
+) -> Finding:
+    return Finding(
+        dimension=Dimension.CORRECTNESS,
+        severity=severity,
+        path="src/app.py",
+        start_line=start_line,
+        end_line=end_line,
+        title="Off-by-one in the count",
+        body="The loop stops one widget early.",
+    )
+
+
+def report(*findings: Finding) -> ReviewReport:
+    return ReviewReport(findings=findings, model="claude-sonnet-5-5", cost_usd=0.02)

@@ -1,0 +1,38 @@
+"""What the core needs from the outside world, one capability per protocol."""
+
+from typing import Protocol
+
+from tiered_review.core.models import (
+    ClassifierVerdict,
+    PullRequestSnapshot,
+    ReviewReport,
+    ReviewRequest,
+)
+
+
+class PullRequestReader(Protocol):
+    async def snapshot(self, repository: str, number: int) -> PullRequestSnapshot:
+        """Read the pull request, its files, threads and checks at its current head.
+
+        Raises UpstreamError (or a subclass) when GitHub fails or answers unexpectedly.
+        """
+        ...
+
+
+class Classifier(Protocol):
+    async def classify(self, state: str) -> ClassifierVerdict:
+        """Answer the triage questions about a compact description of the pull request.
+
+        Raises UpstreamError (or a subclass) when the classifier fails or answers unexpectedly.
+        """
+        ...
+
+
+class Reviewer(Protocol):
+    async def review(self, request: ReviewRequest) -> ReviewReport:
+        """Review the pull request at the request's tier and return proposed findings.
+
+        Raises UpstreamError (or a subclass) when the review fails, times out or its output
+        cannot be parsed. A failed review must never be read as "no findings".
+        """
+        ...

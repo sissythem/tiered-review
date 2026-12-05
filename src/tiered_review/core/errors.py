@@ -1,0 +1,29 @@
+"""Errors the core understands. Adapters translate library errors into these."""
+
+from enum import StrEnum
+
+
+class Dependency(StrEnum):
+    GITHUB = "github"
+    CLASSIFIER = "classifier"
+    REVIEWER = "reviewer"
+
+
+class TieredReviewError(Exception):
+    """Root of every error this package raises on purpose."""
+
+
+class UpstreamError(TieredReviewError):
+    """An external dependency failed or answered with something unusable."""
+
+    def __init__(self, dependency: Dependency, message: str) -> None:
+        super().__init__(f"{dependency}: {message}")
+        self.dependency = dependency
+
+
+class UpstreamTimeoutError(UpstreamError):
+    """The dependency did not answer within its per-call timeout."""
+
+
+class MalformedResponseError(UpstreamError):
+    """The dependency answered, but the answer does not fit the expected shape."""
