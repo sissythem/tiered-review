@@ -1,0 +1,263 @@
+"""Post: turn the triage and review records into what humans see on the pull request.
+
+The service only orchestrates. The outcome comes from `decide`, the walkthrough from the
+renderer, and every write goes through a protocol, so the whole flow runs against fakes.
+"""
+
+from typing import Annotated, assert_never
+
+from pydantic import Field
+
+from tiered_review.core.decide import DecisionInput, Outcome, ReviewRun, decide
+from tiered_review.core.errors import Dependency, MalformedResponseError
+from tiered_review.core.findings import FindingsValidation, validate_findings
+from tiered_review.core.gates import evaluate_gates
+from tiered_review.core.injection import scan_for_injection
+from tiered_review.core.models import (
+    CheckConclusion,
+    CheckReport,
+    Probability,
+    PullRequestSnapshot,
+    ReviewReport,
+    Schema,
+)
+from tiered_review.core.protocols import (
+    ApprovalDismisser,
+    AutoMerger,
+    AutoMergeResult,
+    CheckPublisher,
+    CommentPublisher,
+    Merger,
+    PullRequestReader,
+    ReviewPublisher,
+)
+from tiered_review.core.repo_config import Mode
+from tiered_review.core.reviewing import ReviewRecord
+from tiered_review.core.tier import TriageResult
+from tiered_review.core.triage import TriageRecord
+from tiered_review.render.marker import MARKER_PREFIX, ReviewState
+from tiered_review.render.walkthrough import render_walkthrough
+
+NOT_ALLOWED_NOTE = "auto-merge is disabled in the repository settings"
+DISMISS_MESSAGE = "A new tiered-review run supersedes this approval."
+
+_CHECK_TITLES = {
+    CheckConclusion.SUCCESS: "nothing blocks approval",
+    CheckConclusion.FAILURE: "blocking findings",
+    CheckConclusion.NEUTRAL: "needs a human review",
+}
+
+
+class PostRecord(Schema):
+    """What the post step did. The CLI turns it into the step summary."""
+
+    stale: Annotated[bool, Field(description="A newer commit arrived, so nothing was written")]
+    outcome: Annotated[Outcome | None, Field(description="None when stale or skipped")] = None
+    walkthrough: Annotated[str | None, Field(description="Written, or would be in shadow")] = None
+    comment_url: Annotated[str | None, Field(description="The walkthrough comment")] = None
+    kept_findings: Annotated[int, Field(ge=0)] = 0
+    dropped_findings: Annotated[int, Field(ge=0)] = 0
+    merge: Annotated[str | None, Field(description="What happened about merging, if tried")] = None
+
+
+class PostService:
+    def __init__(  # noqa: PLR0917 - one capability per protocol, as every service takes them
+        self,
+        reader: PullRequestReader,
+        comments: CommentPublisher,
+        checks: CheckPublisher,
+        reviews: ReviewPublisher,
+        approvals: ApprovalDismisser,
+        automerge: AutoMerger,
+        merger: Merger,
+        *,
+        check_name: str,
+    ) -> None:
+        self._reader = reader
+        self._comments = comments
+        self._checks = checks
+        self._reviews = reviews
+        self._approvals = approvals
+        self._automerge = automerge
+        self._merger = merger
+        self._check_name = check_name
+
+    async def post(self, triage: TriageRecord, review: ReviewRecord | None) -> PostRecord:
+        """Publish the outcome for the head commit both records describe.
+
+        Raises UpstreamError when GitHub fails or refuses a write.
+        """
+        pull = triage.snapshot
+        snapshot = await self._reader.snapshot(pull.repository, pull.number)
+        # A newer commit means a newer run is coming; writing now could overwrite its result.
+        if _is_stale(snapshot.head_sha, triage, review):
+            return PostRecord(stale=True)
+        if triage.triage is None:
+            await self._publish_skip(triage)
+            return PostRecord(stale=False)
+        report = review.report if review is not None else None
+        validation = validate_findings(report.findings if report else (), snapshot.files)
+        outcome = decide(self._facts(triage, triage.triage, review, snapshot, validation))
+        walkthrough = _walkthrough(
+            triage=triage,
+            result=triage.triage,
+            report=report,
+            snapshot=snapshot,
+            validation=validation,
+            outcome=outcome,
+        )
+        record = PostRecord(
+            stale=False,
+            outcome=outcome,
+            walkthrough=walkthrough,
+            kept_findings=len(validation.kept),
+            dropped_findings=len(validation.dropped),
+        )
+        if not outcome.publish:
+            return record
+        url, merge = await self._publish(snapshot, triage.triage, outcome, walkthrough, validation)
+        return record.model_copy(update={"comment_url": url, "merge": merge})
+
+    async def _publish_skip(self, triage: TriageRecord) -> None:
+        # A required check that never reports would block the pull request for good.
+        if triage.config.mode is Mode.SHADOW:
+            return
+        check = CheckReport(
+            name=self._check_name,
+            conclusion=CheckConclusion.NEUTRAL,
+            title=f"skipped: {triage.skipped}",
+            summary="tiered-review does not review this pull request.",
+        )
+        await self._checks.publish_check(
+            triage.snapshot.repository, triage.snapshot.head_sha, check
+        )
+
+    def _facts(
+        self,
+        triage: TriageRecord,
+        result: TriageResult,
+        review: ReviewRecord | None,
+        snapshot: PullRequestSnapshot,
+        validation: FindingsValidation,
+    ) -> DecisionInput:
+        # Threads change after triage, so the gates are read again from the fresh snapshot.
+        blockers = evaluate_gates(snapshot, triage.config.gates, own_check=self._check_name)
+        return DecisionInput(
+            mode=triage.config.mode,
+            tier=result.tier,
+            review_run=review.run if review is not None else ReviewRun.NOT_RUN,
+            findings=validation.kept,
+            gate_blockers=blockers,
+            injection_probability=self._injection_probability(snapshot, result),
+        )
+
+    def _injection_probability(
+        self, snapshot: PullRequestSnapshot, result: TriageResult
+    ) -> Probability | None:
+        # A deterministic hit is certain, whatever the classifier thought. The body is read
+        # again, since the author may have edited it after triage.
+        if scan_for_injection(snapshot):
+            return 1.0
+        return result.verdict.reviewer_injection if result.verdict is not None else None
+
+    async def _publish(
+        self,
+        snapshot: PullRequestSnapshot,
+        result: TriageResult,
+        outcome: Outcome,
+        walkthrough: str,
+        validation: FindingsValidation,
+    ) -> tuple[str, str | None]:
+        """Return the walkthrough's URL and what happened about merging."""
+        repository, number, head_sha = snapshot.repository, snapshot.number, snapshot.head_sha
+        # Withdraw first, so an earlier approval or queued merge never outlives this review.
+        await self._approvals.dismiss_own_approvals(repository, number, message=DISMISS_MESSAGE)
+        # Disabling answers DISABLED, or NOT_ALLOWED where auto-merge is off: nothing is queued.
+        await self._automerge.set_automerge(repository, number, enabled=False)
+        url = await self._comments.upsert_comment(
+            repository, number, marker=MARKER_PREFIX, body=walkthrough
+        )
+        # Publishing implies a mode past shadow, and every such mode allows inline comments.
+        await self._reviews.publish_review(
+            repository,
+            number,
+            head_sha=head_sha,
+            body=_review_body(outcome),
+            findings=validation.kept,
+            approve=outcome.approve,
+        )
+        await self._checks.publish_check(
+            repository, head_sha, _check(self._check_name, result, outcome)
+        )
+        merge = await self._merge(snapshot) if outcome.enable_automerge else None
+        return url, merge
+
+    async def _merge(self, snapshot: PullRequestSnapshot) -> str:
+        repository, number = snapshot.repository, snapshot.number
+        result = await self._automerge.set_automerge(repository, number, enabled=True)
+        match result:
+            case AutoMergeResult.ENABLED:
+                return "auto-merge enabled"
+            case AutoMergeResult.ALREADY_MERGEABLE:
+                # Our check was the last one outstanding. The pinned head refuses the merge if
+                # a commit arrived after the review.
+                await self._merger.merge(repository, number, head_sha=snapshot.head_sha)
+                return f"merged at {snapshot.head_sha[:7]}"
+            case AutoMergeResult.NOT_ALLOWED:
+                return NOT_ALLOWED_NOTE
+            case AutoMergeResult.DISABLED:
+                raise MalformedResponseError(
+                    Dependency.GITHUB, "enabling auto-merge answered that it is disabled"
+                )
+            case _:
+                assert_never(result)
+
+
+def _is_stale(head_sha: str, triage: TriageRecord, review: ReviewRecord | None) -> bool:
+    return triage.snapshot.head_sha != head_sha or (
+        review is not None and review.head_sha != head_sha
+    )
+
+
+def _walkthrough(
+    *,
+    triage: TriageRecord,
+    result: TriageResult,
+    report: ReviewReport | None,
+    snapshot: PullRequestSnapshot,
+    validation: FindingsValidation,
+    outcome: Outcome,
+) -> str:
+    state = ReviewState(
+        head_sha=snapshot.head_sha,
+        base_sha=snapshot.base_sha,
+        tier=result.tier,
+        reviewed=report is not None,
+        approved=outcome.approve,
+    )
+    # The walkthrough counts what was posted, not what the reviewer proposed.
+    kept = report.model_copy(update={"findings": validation.kept}) if report else None
+    return render_walkthrough(
+        triage=result,
+        report=kept,
+        files=snapshot.files,
+        repository=snapshot.repository,
+        mode_label=str(triage.config.mode),
+        state=state,
+    )
+
+
+def _review_body(outcome: Outcome) -> str:
+    if outcome.approve:
+        return "tiered-review found nothing blocking. See the walkthrough for details."
+    return "tiered-review left comments on the lines below. See the walkthrough for the outcome."
+
+
+def _check(name: str, result: TriageResult, outcome: Outcome) -> CheckReport:
+    reasons = outcome.reasons or ("nothing blocks approval",)
+    return CheckReport(
+        name=name,
+        conclusion=outcome.conclusion,
+        title=f"{result.tier}: {_CHECK_TITLES[outcome.conclusion]}",
+        summary="\n".join(f"- {reason}" for reason in reasons),
+    )
