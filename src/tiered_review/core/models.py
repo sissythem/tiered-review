@@ -185,3 +185,23 @@ class SecretLeak(Schema):
 
 class SecretScanResult(Schema):
     leaks: tuple[SecretLeak, ...]
+
+
+_CHECK_REPORT_CONCLUSIONS = frozenset(
+    {CheckConclusion.SUCCESS, CheckConclusion.FAILURE, CheckConclusion.NEUTRAL}
+)
+
+
+class CheckReport(Schema):
+    """A completed check run to publish. The summary's length limit belongs to the adapter."""
+
+    name: Annotated[str, Field(min_length=1)]
+    conclusion: CheckConclusion
+    title: Annotated[str, Field(min_length=1, max_length=255)]
+    summary: str
+
+    @model_validator(mode="after")
+    def _conclusion_is_final(self) -> Self:
+        if self.conclusion not in _CHECK_REPORT_CONCLUSIONS:
+            raise ValueError(f"a published check cannot conclude {self.conclusion.value!r}")
+        return self

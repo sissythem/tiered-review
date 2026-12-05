@@ -214,3 +214,18 @@ def check_runs(page: CheckRunsPage) -> list[CheckRun]:
         )
         for run in page.check_runs
     ]
+
+
+class CommentDto(_Response):
+    id: int
+    html_url: str
+    body: str = ""
+    # A deleted account's comments have no user.
+    user: _User | None = None
+
+
+COMMENTS = TypeAdapter(tuple[CommentDto, ...])
+
+
+class CheckRunCreated(_Response):
+    id: int

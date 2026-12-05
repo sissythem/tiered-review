@@ -6,6 +6,7 @@ from pathlib import Path
 
 from tiered_review.adapters.claude_code import CommandRunner, CompletedRun
 from tiered_review.core.models import (
+    CheckReport,
     ClassifierVerdict,
     PullRequestSnapshot,
     ReviewReport,
@@ -13,7 +14,9 @@ from tiered_review.core.models import (
     SecretScanResult,
 )
 from tiered_review.core.protocols import (
+    CheckPublisher,
     Classifier,
+    CommentPublisher,
     PullRequestReader,
     RepositoryFileReader,
     Reviewer,
@@ -135,3 +138,32 @@ class FakeSecretScanner:
 
 
 _secret_scanner: type[SecretScanner] = FakeSecretScanner
+
+
+@dataclass
+class FakeCommentPublisher:
+    """Keeps one comment per (repository, number, marker), replacing it on each upsert."""
+
+    comments: dict[tuple[str, int, str], str] = field(
+        default_factory=dict[tuple[str, int, str], str]
+    )
+    upserts: int = 0
+
+    async def upsert_comment(self, repository: str, number: int, *, marker: str, body: str) -> str:
+        self.upserts += 1
+        self.comments[(repository, number, marker)] = body
+        return f"https://github.test/{repository}/pull/{number}#issuecomment-{marker}"
+
+
+@dataclass
+class FakeCheckPublisher:
+    published: list[tuple[str, str, CheckReport]] = field(
+        default_factory=list[tuple[str, str, CheckReport]]
+    )
+
+    async def publish_check(self, repository: str, head_sha: str, check: CheckReport) -> None:
+        self.published.append((repository, head_sha, check))
+
+
+_comment_publisher: type[CommentPublisher] = FakeCommentPublisher
+_check_publisher: type[CheckPublisher] = FakeCheckPublisher
