@@ -1,0 +1,13 @@
+# Allow only what the image is built from; everything else, including .git, .venv, tests,
+# .claude and node_modules, stays out of the build context.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+!plugin/
+!.github/claude-code/package.json
+!.github/claude-code/package-lock.json
+**/__pycache__
+**/*.py[cod]

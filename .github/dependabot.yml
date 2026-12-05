@@ -30,3 +30,13 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+  # Base image digests in the Dockerfile.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      images:
+        update-types: [minor, patch, digest]

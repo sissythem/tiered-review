@@ -79,6 +79,7 @@ The findings also go on the diff as inline comments, and a check run carries the
 ## Using it
 
 - **On GitHub.** Call the reusable workflow [`review.yml`](.github/workflows/review.yml) from a `pull_request` workflow, with a GitHub App and two API keys. Start in `shadow` mode and raise it as the results earn trust: `shadow`, `comment`, `approve`, `automerge`. [Setup](docs/setup.md) walks through it.
+- **In a container.** Each release publishes `ghcr.io/sissythem/tiered-review` with the tool, the Claude Code CLI, gitleaks and the plugin, for `docker run` or a job's `container:`. See [container](docs/container.md).
 - **In Claude Code.** The plugin runs on its own: `/tiered-review:review-pr <base> <head> <simple|complex>`. See the [plugin README](plugin/README.md).
 - **From the command line.**
   - `uv run tiered-review check-config --path src/auth/login.py` validates a config file and shows which paths rule out the simple tier.
