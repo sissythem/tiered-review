@@ -1,5 +1,6 @@
 """Command-line entry point, installed as `tiered-review`."""
 
+import asyncio
 import json
 from importlib.metadata import version
 from pathlib import Path
@@ -8,9 +9,12 @@ from typing import Annotated
 import typer
 import yaml
 
-from tiered_review.core.errors import InvalidConfigError
+from tiered_review.core.errors import InvalidConfigError, TieredReviewError
 from tiered_review.core.policy import DEFAULT_RULES, PolicyRule
 from tiered_review.core.repo_config import CONFIG_PATH, RepoConfig, parse_repo_config
+from tiered_review.core.triage import TriageRecord
+from tiered_review.factories import triage_service
+from tiered_review.settings import ClassifierSettings, GitHubSettings, load_settings
 
 app = typer.Typer(add_completion=False)
 
@@ -63,6 +67,74 @@ def check_config(
 def schema() -> None:
     """Print the JSON schema of the configuration file."""
     typer.echo(json.dumps(RepoConfig.model_json_schema(), indent=2))
+
+
+@app.command()
+def triage(
+    repository: Annotated[str, typer.Option(help="Repository as OWNER/NAME.")],
+    number: Annotated[int, typer.Option(min=1, help="Pull request number.")],
+    output: Annotated[Path, typer.Option(help="Where to write the record as JSON.")] = Path(
+        "triage.json"
+    ),
+    own_check: Annotated[
+        str, typer.Option(help="This job's own check run, which never blocks the simple tier.")
+    ] = "tiered-review",
+    step_summary: Annotated[
+        Path | None, typer.Option(envvar="GITHUB_STEP_SUMMARY", hidden=True)
+    ] = None,
+) -> None:
+    """Decide a pull request's tier and write the triage record. A skip is a success."""
+    try:
+        record = _triage(repository, number, own_check=own_check)
+    except TieredReviewError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    output.write_text(record.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    typer.echo(_summary_line(record))
+    if step_summary is not None:
+        with step_summary.open("a", encoding="utf-8") as summary:
+            summary.write(_step_summary(record))
+
+
+def _triage(repository: str, number: int, *, own_check: str) -> TriageRecord:
+    github = load_settings(GitHubSettings)
+    classifier = load_settings(ClassifierSettings)
+    return asyncio.run(_run_triage(github, classifier, repository, number, own_check))
+
+
+async def _run_triage(
+    github: GitHubSettings,
+    classifier: ClassifierSettings,
+    repository: str,
+    number: int,
+    own_check: str,
+) -> TriageRecord:
+    async with triage_service(github, classifier, own_check=own_check) as service:
+        return await service.triage(repository, number)
+
+
+def _outcome(record: TriageRecord) -> tuple[str, tuple[str, ...]]:
+    if record.triage is not None:
+        return record.triage.tier, record.triage.reasons
+    return f"skipped ({record.skipped})", ()
+
+
+def _summary_line(record: TriageRecord) -> str:
+    outcome, reasons = _outcome(record)
+    detail = f": {'; '.join(reasons)}" if reasons else ""
+    return f"{record.repository}#{record.number} {outcome}{detail}"
+
+
+def _step_summary(record: TriageRecord) -> str:
+    # The title is left out: it is the author's text, and the summary renders as markdown.
+    outcome, reasons = _outcome(record)
+    lines = (
+        f"### tiered-review triage of {record.repository}#{record.number}",
+        "",
+        f"**{outcome}** at `{record.head_sha[:7]}`",
+        *(f"- {reason}" for reason in reasons),
+    )
+    return "\n".join(lines) + "\n\n"
 
 
 def _path_verdict(config: RepoConfig, path: str) -> str:
