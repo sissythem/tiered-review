@@ -74,8 +74,8 @@ jobs:
         working-directory: .
         run: |
           "$CLAUDE" --version
-          "$CLAUDE" plugin validate .
-          "$CLAUDE" plugin validate plugin
+          "$CLAUDE" plugin validate --strict .
+          "$CLAUDE" plugin validate --strict plugin
 
   ci-success:
     name: CI success
