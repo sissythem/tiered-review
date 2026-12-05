@@ -2,6 +2,7 @@
 
 from tiered_review.core.decide import DecisionInput, ReviewRun
 from tiered_review.core.gates import GateBlocker
+from tiered_review.core.incremental import PlanKind, ReviewPlan
 from tiered_review.core.models import (
     ChangedFile,
     CheckConclusion,
@@ -20,11 +21,13 @@ from tiered_review.core.models import (
     Tier,
 )
 from tiered_review.core.repo_config import Mode
+from tiered_review.core.reviewing import ReviewRecord
 from tiered_review.render.marker import ReviewState
 
 REPOSITORY = "octo/widgets"
 HEAD_SHA = "a" * 40
 BASE_SHA = "b" * 40
+PATCH_ID = "f" * 40
 
 
 def changed_file(
@@ -188,4 +191,15 @@ def finding_on(
     end = start_line if end_line is None else end_line
     return finding(severity=severity, start_line=start_line, end_line=end).model_copy(
         update={"path": path, "title": title}
+    )
+
+
+def completed_review(*findings: Finding, head_sha: str = HEAD_SHA) -> ReviewRecord:
+    """A full review of the head that completed with these findings."""
+    return ReviewRecord(
+        head_sha=head_sha,
+        run=ReviewRun.COMPLETED,
+        report=report(*findings),
+        plan=ReviewPlan(kind=PlanKind.FULL, reason="first review"),
+        patch_id=PATCH_ID,
     )

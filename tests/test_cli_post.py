@@ -6,7 +6,7 @@ import pytest
 from loguru import logger
 from typer.testing import CliRunner
 
-from tests.builders import HEAD_SHA, finding, report, snapshot, verdict
+from tests.builders import completed_review, finding, snapshot, verdict
 from tests.fakes import (
     FakeApprovalDismisser,
     FakeAutoMerger,
@@ -18,12 +18,10 @@ from tests.fakes import (
 )
 from tiered_review import cli
 from tiered_review.cli import app
-from tiered_review.core.decide import ReviewRun
 from tiered_review.core.errors import Dependency, UpstreamError
 from tiered_review.core.models import PullRequestSnapshot, Tier
 from tiered_review.core.posting import PostService
 from tiered_review.core.repo_config import Mode, RepoConfig
-from tiered_review.core.reviewing import ReviewRecord
 from tiered_review.core.tier import TriageResult
 from tiered_review.core.triage import TriageRecord
 from tiered_review.settings import GitHubSettings, PublisherSettings
@@ -59,6 +57,7 @@ def serve_post(
             FakeAutoMerger(),
             FakeMerger(),
             check_name=check_name,
+            app_login=publisher.app_login,
         )
 
     monkeypatch.setattr(cli, "post_service", fake_factory)
@@ -75,7 +74,7 @@ def write_records(directory: Path, mode: Mode) -> tuple[Path, Path]:
         changed_lines=4,
     )
     triaged = TriageRecord(snapshot=snapshot(), config=RepoConfig(mode=mode), triage=result)
-    reviewed = ReviewRecord(head_sha=HEAD_SHA, run=ReviewRun.COMPLETED, report=report(finding()))
+    reviewed = completed_review(finding())
     triage_file, review_file = directory / "triage.json", directory / "review.json"
     triage_file.write_text(triaged.model_dump_json(), encoding="utf-8")
     review_file.write_text(reviewed.model_dump_json(), encoding="utf-8")

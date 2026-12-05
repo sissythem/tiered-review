@@ -5,7 +5,12 @@ import pytest
 
 from tests.benchmark.rows import entry
 from tests.builders import snapshot, verdict
-from tests.fakes import FakeClassifier, FakePullRequestReader, FakeRepositoryFileReader
+from tests.fakes import (
+    FakeClassifier,
+    FakeCommentReader,
+    FakePullRequestReader,
+    FakeRepositoryFileReader,
+)
 from tiered_review.benchmark.runner import BenchmarkRow, Triager, run_benchmark
 from tiered_review.core.errors import Dependency, UpstreamError
 from tiered_review.core.models import Tier
@@ -40,6 +45,7 @@ def yielding(*, failing: frozenset[int] = frozenset()) -> YieldingTriager:
         FakePullRequestReader.serving(snapshot()),
         FakeRepositoryFileReader(),
         FakeClassifier(verdict()),
+        FakeCommentReader(),
         own_check="tiered-review",
     )
     return YieldingTriager(service, failing=failing)
@@ -75,6 +81,7 @@ async def test_a_bug_still_stops_the_run():
         FakePullRequestReader(),  # serves nothing, so the lookup itself fails
         FakeRepositoryFileReader(),
         FakeClassifier(verdict()),
+        FakeCommentReader(),
         own_check="tiered-review",
     )
 

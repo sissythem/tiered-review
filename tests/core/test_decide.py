@@ -62,6 +62,14 @@ NEVER_AUTOMERGED = "complex pull requests are never auto-merged"
             id="non-blocking findings do not stop approval",
         ),
         pytest.param(
+            decision_input(review_run=ReviewRun.CARRIED_OVER),
+            SUCCESS,
+            True,
+            True,
+            (),
+            id="carried-over approval counts as a clean review",
+        ),
+        pytest.param(
             decision_input(review_run=ReviewRun.FAILED),
             NEUTRAL,
             False,

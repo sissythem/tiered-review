@@ -9,9 +9,20 @@ import yaml
 from loguru import logger
 from typer.testing import CliRunner
 
-from tests.builders import HEAD_SHA, REPOSITORY, changed_file, finding, report, snapshot, verdict
+from tests.builders import (
+    HEAD_SHA,
+    PATCH_ID,
+    REPOSITORY,
+    changed_file,
+    finding,
+    report,
+    review_state,
+    snapshot,
+    verdict,
+)
 from tests.fakes import (
     FakeClassifier,
+    FakeCommentReader,
     FakePullRequestReader,
     FakeRepositoryFileReader,
     FakeReviewer,
@@ -33,6 +44,7 @@ from tiered_review.core.repo_config import RepoConfig, ReviewModels
 from tiered_review.core.reviewing import ReviewRecord, ReviewService
 from tiered_review.core.tier import TriageResult
 from tiered_review.core.triage import TriageRecord, TriageService
+from tiered_review.render.marker import ReviewState
 from tiered_review.settings import ClassifierSettings, GitHubSettings, ReviewerSettings
 
 runner = CliRunner()
@@ -133,7 +145,13 @@ def serve(monkeypatch: pytest.MonkeyPatch, reader: PullRequestReader, classifier
     async def fake_factory(
         github: GitHubSettings, settings: ClassifierSettings, *, own_check: str
     ) -> AsyncGenerator[TriageService]:
-        yield TriageService(reader, FakeRepositoryFileReader(), classifier, own_check=own_check)
+        yield TriageService(
+            reader,
+            FakeRepositoryFileReader(),
+            classifier,
+            FakeCommentReader(),
+            own_check=own_check,
+        )
 
     monkeypatch.setattr(cli, "triage_service", fake_factory)
 
@@ -217,19 +235,30 @@ def serve_review(
     async def head_of(workdir: Path) -> str:
         return head
 
+    async def patch_id(workdir: Path, base: str, head: str) -> str:
+        return PATCH_ID
+
+    async def is_ancestor(workdir: Path, ancestor: str, descendant: str) -> bool:
+        return False
+
     def fake_factory(
         settings: ReviewerSettings, models: ReviewModels, *, workdir: Path
     ) -> ReviewService:
         assert models == ReviewModels()
         return ReviewService(
-            reviewer, scanner, remove_sensitive=lambda workdir: (), head_of=head_of
+            reviewer,
+            scanner,
+            remove_sensitive=lambda workdir: (),
+            head_of=head_of,
+            patch_id=patch_id,
+            is_ancestor=is_ancestor,
         )
 
     monkeypatch.setattr(cli, "review_service", fake_factory)
     return scanner
 
 
-def write_triage(directory: Path) -> Path:
+def write_triage(directory: Path, previous: ReviewState | None = None) -> Path:
     result = TriageResult(
         tier=Tier.SIMPLE,
         reasons=(),
@@ -238,7 +267,13 @@ def write_triage(directory: Path) -> Path:
         gate_blockers=(),
         changed_lines=4,
     )
-    record = TriageRecord(snapshot=snapshot(), config=RepoConfig(), triage=result)
+    record = TriageRecord(
+        snapshot=snapshot(),
+        config=RepoConfig(),
+        triage=result,
+        previous_state=previous,
+        previous_state_author=None if previous is None else "my-app[bot]",
+    )
     file = directory / "triage.json"
     file.write_text(record.model_dump_json(), encoding="utf-8")
     return file
@@ -346,3 +381,33 @@ def test_review_rejects_bad_input(
 
     assert result.exit_code == 1
     assert message in result.stderr
+
+
+@pytest.mark.usefixtures("review_env")
+@pytest.mark.parametrize(
+    ("flags", "run", "reviewed"),
+    [
+        pytest.param([], ReviewRun.CARRIED_OVER, False, id="unchanged-diff-carries-over"),
+        pytest.param(["--full-review"], ReviewRun.COMPLETED, True, id="full-review-forced"),
+    ],
+)
+def test_full_review_ignores_an_approval_that_would_carry_over(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    flags: list[str],
+    run: ReviewRun,
+    reviewed: bool,
+):
+    reviewer = FakeReviewer(report())
+    serve_review(monkeypatch, reviewer)
+    previous = review_state(patch_id=PATCH_ID, approved=True).model_copy(
+        update={"head_sha": "c" * 40}
+    )
+    output = tmp_path / "review.json"
+
+    result = runner.invoke(app, [*review_args(write_triage(tmp_path, previous), output), *flags])
+
+    assert result.exit_code == 0, result.output
+    record = ReviewRecord.model_validate_json(output.read_text(encoding="utf-8"))
+    assert record.run is run
+    assert bool(reviewer.requests) is reviewed

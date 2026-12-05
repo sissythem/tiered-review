@@ -168,3 +168,21 @@ def test_a_credential_in_a_blocking_title_is_redacted():
 
     assert token not in text
     assert "Key [redacted] is hard-coded" in text
+
+
+def test_a_carried_over_approval_says_so_and_shows_its_scope():
+    result = triage()
+    text = render_walkthrough(
+        triage=result,
+        report=None,
+        files=(changed_file(),),
+        repository=REPOSITORY,
+        mode_label="automerge",
+        state=review_state(approved=True),
+        scope="No new review: diff unchanged | since the last approval",
+        carried_over=True,
+    )
+
+    assert "**Simple** · earlier approval carried over, the diff is unchanged" in text
+    assert "#### Review scope\n\nNo new review: diff unchanged \\| since the last approval" in text
+    assert "triage only" not in text
