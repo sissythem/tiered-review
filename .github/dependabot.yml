@@ -39,4 +39,4 @@ updates:
       default-days: 7
     groups:
       images:
-        update-types: [minor, patch, digest]
+        patterns: ["*"]
