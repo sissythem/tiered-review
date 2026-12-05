@@ -19,6 +19,15 @@ class PullRequestReader(Protocol):
         ...
 
 
+class RepositoryFileReader(Protocol):
+    async def read_file(self, repository: str, path: str, ref: str) -> str | None:
+        """Read a file's text at the given ref. None means the file does not exist there.
+
+        Raises UpstreamError (or a subclass) when GitHub fails or answers unexpectedly.
+        """
+        ...
+
+
 class Classifier(Protocol):
     async def classify(self, state: str) -> ClassifierVerdict:
         """Answer the triage questions about a compact description of the pull request.
