@@ -1,8 +1,9 @@
-"""Writes the walkthrough comment and the gate check run to GitHub's REST API."""
+"""Writes comments, labels, reactions and the gate check run to GitHub's REST API."""
 
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from typing import Literal, Self
+from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel, ConfigDict
@@ -17,10 +18,12 @@ from tiered_review.adapters.github.http import (
 )
 from tiered_review.adapters.retries import with_retries
 from tiered_review.core.models import CheckConclusion, CheckReport
+from tiered_review.core.protocols import Reaction
 
 # GitHub rejects a check run whose output summary is longer than this many characters.
 SUMMARY_LIMIT = 65_535
 TRUNCATION_MARKER = "\n\n_Summary truncated to fit GitHub's limit._"
+_NOT_FOUND = 404
 
 
 class _Request(BaseModel):
@@ -29,6 +32,14 @@ class _Request(BaseModel):
 
 class _CommentRequest(_Request):
     body: str
+
+
+class _LabelsRequest(_Request):
+    labels: tuple[str, ...]
+
+
+class _ReactionRequest(_Request):
+    content: Reaction
 
 
 class _CheckOutput(_Request):
@@ -45,11 +56,12 @@ class _CheckRunRequest(_Request):
 
 
 class GitHubWriter:
-    """Implements CommentPublisher and CheckPublisher.
+    """Implements CommentPublisher, CommentPoster, LabelEditor, ReactionAdder and CheckPublisher.
 
-    Retry rule: only idempotent calls are retried. Listing comments (GET) and updating a
-    comment by its id (PATCH) are safe to repeat. Creating a comment or a check run (POST) is
-    not: a POST that timed out may still have succeeded, and a retry would post a duplicate.
+    Retry rule: only idempotent calls are retried. Listing comments (GET), updating a comment by
+    its id (PATCH) and adding or removing a label are safe to repeat. Creating a comment, a
+    reaction or a check run (POST) is not: a POST that timed out may still have succeeded, and a
+    retry would post a duplicate.
 
     Check runs need a GitHub App installation token. A workflow's GITHUB_TOKEN can only create
     check runs under the GitHub Actions app, not under the identity the gate check belongs to.
@@ -102,6 +114,27 @@ class GitHubWriter:
         updated = await self._write("PATCH", path, payload, _comment, retry=True)
         return updated.html_url
 
+    async def post_comment(self, repository: str, number: int, *, body: str) -> str:
+        path = f"/repos/{repository}/issues/{number}/comments"
+        created = await self._write("POST", path, _CommentRequest(body=body), _comment, retry=False)
+        return created.html_url
+
+    async def add_label(self, repository: str, number: int, *, label: str) -> None:
+        path = f"/repos/{repository}/issues/{number}/labels"
+        payload = _LabelsRequest(labels=(label,))
+        await self._write("POST", path, payload, responses.LABELS.validate_json, retry=True)
+
+    async def remove_label(self, repository: str, number: int, *, label: str) -> None:
+        path = f"/repos/{repository}/issues/{number}/labels/{quote(label, safe='')}"
+        request = self._client.build_request("DELETE", path)
+        with upstream_errors(path):
+            await self._send(request, retry=True, absent_ok=True)
+
+    async def add_reaction(self, repository: str, comment_id: int, reaction: Reaction) -> None:
+        path = f"/repos/{repository}/issues/comments/{comment_id}/reactions"
+        payload = _ReactionRequest(content=reaction)
+        await self._write("POST", path, payload, responses.Created.model_validate_json, retry=False)
+
     async def publish_check(self, repository: str, head_sha: str, check: CheckReport) -> None:
         payload = _CheckRunRequest(
             name=check.name,
@@ -110,9 +143,7 @@ class GitHubWriter:
             output=_CheckOutput(title=check.title, summary=_fit_summary(check.summary)),
         )
         path = f"/repos/{repository}/check-runs"
-        await self._write(
-            "POST", path, payload, responses.CheckRunCreated.model_validate_json, retry=False
-        )
+        await self._write("POST", path, payload, responses.Created.model_validate_json, retry=False)
 
     async def _own_comment(
         self, repository: str, number: int, marker: str
@@ -146,9 +177,15 @@ class GitHubWriter:
         """Send a read, which is safe to repeat."""
         return await self._send(request, retry=True)
 
-    async def _send(self, request: httpx.Request, *, retry: bool) -> httpx.Response:
+    async def _send(
+        self, request: httpx.Request, *, retry: bool, absent_ok: bool = False
+    ) -> httpx.Response:
         async def attempt() -> httpx.Response:
-            return (await self._client.send(request)).raise_for_status()
+            response = await self._client.send(request)
+            # Deleting what is already gone has the outcome the caller asked for.
+            if absent_ok and response.status_code == _NOT_FOUND:
+                return response
+            return response.raise_for_status()
 
         # Creates are sent once: a repeated POST after a lost response would post twice.
         if not retry:

@@ -21,10 +21,14 @@ from tiered_review.core.protocols import (
     AutoMergeResult,
     CheckPublisher,
     Classifier,
+    CommentPoster,
     CommentPublisher,
     CommentReader,
+    LabelEditor,
     Merger,
     PullRequestReader,
+    Reaction,
+    ReactionAdder,
     RepositoryFileReader,
     Reviewer,
     ReviewPublisher,
@@ -291,3 +295,43 @@ class FakeMerger:
 _approval_dismisser: type[ApprovalDismisser] = FakeApprovalDismisser
 _auto_merger: type[AutoMerger] = FakeAutoMerger
 _merger: type[Merger] = FakeMerger
+
+
+@dataclass
+class FakeLabelEditor:
+    """Keeps a set of labels per pull request; removing an absent label changes nothing."""
+
+    labels: dict[tuple[str, int], set[str]] = field(default_factory=dict[tuple[str, int], set[str]])
+    journal: list[str] = field(default_factory=list[str])
+
+    async def add_label(self, repository: str, number: int, *, label: str) -> None:
+        self.journal.append(f"add {label}")
+        self.labels.setdefault((repository, number), set()).add(label)
+
+    async def remove_label(self, repository: str, number: int, *, label: str) -> None:
+        self.journal.append(f"remove {label}")
+        self.labels.setdefault((repository, number), set()).discard(label)
+
+
+@dataclass
+class FakeCommentPoster:
+    posted: list[tuple[str, int, str]] = field(default_factory=list[tuple[str, int, str]])
+
+    async def post_comment(self, repository: str, number: int, *, body: str) -> str:
+        self.posted.append((repository, number, body))
+        return f"https://github.test/{repository}/pull/{number}#issuecomment-{len(self.posted)}"
+
+
+@dataclass
+class FakeReactionAdder:
+    reactions: list[tuple[str, int, Reaction]] = field(
+        default_factory=list[tuple[str, int, Reaction]]
+    )
+
+    async def add_reaction(self, repository: str, comment_id: int, reaction: Reaction) -> None:
+        self.reactions.append((repository, comment_id, reaction))
+
+
+_label_editor: type[LabelEditor] = FakeLabelEditor
+_comment_poster: type[CommentPoster] = FakeCommentPoster
+_reaction_adder: type[ReactionAdder] = FakeReactionAdder

@@ -151,3 +151,41 @@ class Merger(Protocol):
         after the review or the pull request is not mergeable, or when GitHub fails.
         """
         ...
+
+
+class LabelEditor(Protocol):
+    async def add_label(self, repository: str, number: int, *, label: str) -> None:
+        """Add the label to the pull request. Adding one it already has changes nothing.
+
+        Raises UpstreamError (or a subclass) when GitHub fails or answers unexpectedly.
+        """
+        ...
+
+    async def remove_label(self, repository: str, number: int, *, label: str) -> None:
+        """Remove the label from the pull request. Removing one it lacks is not an error.
+
+        Raises UpstreamError (or a subclass) when GitHub fails or answers unexpectedly.
+        """
+        ...
+
+
+class CommentPoster(Protocol):
+    async def post_comment(self, repository: str, number: int, *, body: str) -> str:
+        """Post a new comment on the pull request and return its URL.
+
+        Raises UpstreamError (or a subclass) when GitHub fails or answers unexpectedly.
+        """
+        ...
+
+
+class Reaction(StrEnum):
+    EYES = "eyes"
+
+
+class ReactionAdder(Protocol):
+    async def add_reaction(self, repository: str, comment_id: int, reaction: Reaction) -> None:
+        """React to an issue or pull request comment. Reacting twice changes nothing.
+
+        Raises UpstreamError (or a subclass) when GitHub fails or answers unexpectedly.
+        """
+        ...
