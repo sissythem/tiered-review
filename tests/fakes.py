@@ -8,6 +8,7 @@ from tiered_review.adapters.process import CommandRunner, CompletedRun
 from tiered_review.core.models import (
     CheckReport,
     ClassifierVerdict,
+    Finding,
     PullRequestSnapshot,
     ReviewReport,
     ReviewRequest,
@@ -20,6 +21,7 @@ from tiered_review.core.protocols import (
     PullRequestReader,
     RepositoryFileReader,
     Reviewer,
+    ReviewPublisher,
     SecretScanner,
 )
 
@@ -167,3 +169,37 @@ class FakeCheckPublisher:
 
 _comment_publisher: type[CommentPublisher] = FakeCommentPublisher
 _check_publisher: type[CheckPublisher] = FakeCheckPublisher
+
+
+@dataclass(frozen=True)
+class PublishedReview:
+    repository: str
+    number: int
+    head_sha: str
+    body: str
+    findings: tuple[Finding, ...]
+    approve: bool
+
+
+@dataclass
+class FakeReviewPublisher:
+    """Records each review, skipping an empty comment review as the real adapter does."""
+
+    reviews: list[PublishedReview] = field(default_factory=list[PublishedReview])
+
+    async def publish_review(
+        self,
+        repository: str,
+        number: int,
+        *,
+        head_sha: str,
+        body: str,
+        findings: tuple[Finding, ...],
+        approve: bool,
+    ) -> None:
+        if not findings and not approve:
+            return
+        self.reviews.append(PublishedReview(repository, number, head_sha, body, findings, approve))
+
+
+_review_publisher: type[ReviewPublisher] = FakeReviewPublisher

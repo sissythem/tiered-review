@@ -6,6 +6,7 @@ from typing import Protocol
 from tiered_review.core.models import (
     CheckReport,
     ClassifierVerdict,
+    Finding,
     PullRequestSnapshot,
     ReviewReport,
     ReviewRequest,
@@ -74,5 +75,25 @@ class CheckPublisher(Protocol):
         """Publish a completed check run on the commit.
 
         Raises UpstreamError (or a subclass) when GitHub fails or answers unexpectedly.
+        """
+        ...
+
+
+class ReviewPublisher(Protocol):
+    async def publish_review(
+        self,
+        repository: str,
+        number: int,
+        *,
+        head_sha: str,
+        body: str,
+        findings: tuple[Finding, ...],
+        approve: bool,
+    ) -> None:
+        """Post one review on the head commit: an approval or a comment, with a line comment per
+        finding. Nothing is posted when there are no findings and no approval.
+
+        Raises UpstreamError (or a subclass) when GitHub fails or rejects the review, such as a
+        comment on a line outside the diff.
         """
         ...
