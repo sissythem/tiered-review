@@ -1,0 +1,76 @@
+[project]
+name = "tiered-review"
+version = "0.0.0"
+description = "Tiered AI pull-request reviews for GitHub"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Sissy Themeli" }]
+requires-python = ">=3.14"
+dependencies = [
+    "typer>=0.27.3",
+]
+
+[project.scripts]
+tiered-review = "tiered_review.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.15",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.4.1",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["ANN", "ASYNC", "B", "C4", "E", "F", "I", "N", "PL", "RET", "RUF", "SIM", "UP", "W"]
+ignore = ["PLR0913"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["tiered_review"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN", "PLR2004"]
+
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.14"
+typeCheckingMode = "strict"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.coverage.run]
+branch = true
+source = ["tiered_review"]
+
+[tool.coverage.report]
+# assert_never marks branches the type checker proves unreachable.
+exclude_also = ["assert_never\\("]
+fail_under = 90
+show_missing = true
+
+[tool.importlinter]
+root_package = "tiered_review"
+
+[[tool.importlinter.contracts]]
+name = "The core depends on no adapter, CLI or composition root"
+type = "forbidden"
+source_modules = ["tiered_review.core"]
+forbidden_modules = [
+    "tiered_review.adapters",
+    "tiered_review.cli",
+]
