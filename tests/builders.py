@@ -2,6 +2,8 @@
 
 from tiered_review.core.models import (
     ChangedFile,
+    CheckConclusion,
+    CheckRun,
     ClassifierVerdict,
     Dimension,
     FileStatus,
@@ -10,6 +12,7 @@ from tiered_review.core.models import (
     ReviewEffort,
     ReviewReport,
     ReviewStatus,
+    ReviewThread,
     RiskTier,
     Severity,
 )
@@ -87,3 +90,23 @@ def finding(
 
 def report(*findings: Finding) -> ReviewReport:
     return ReviewReport(findings=findings, model="claude-sonnet-5-5", cost_usd=0.02)
+
+
+def thread(*, resolved: bool = False, bot: bool = False) -> ReviewThread:
+    return ReviewThread(
+        author="ci-helper[bot]" if bot else "bob", author_is_bot=bot, resolved=resolved
+    )
+
+
+def check(name: str = "tests", conclusion: CheckConclusion = CheckConclusion.SUCCESS) -> CheckRun:
+    return CheckRun(name=name, conclusion=conclusion)
+
+
+def snapshot_with(
+    *,
+    threads: tuple[ReviewThread, ...] = (),
+    checks: tuple[CheckRun, ...] = (),
+    draft: bool = False,
+) -> PullRequestSnapshot:
+    """The default snapshot, carrying review threads and check runs."""
+    return snapshot(draft=draft).model_copy(update={"threads": threads, "checks": checks})
