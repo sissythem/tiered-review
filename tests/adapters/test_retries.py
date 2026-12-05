@@ -1,3 +1,5 @@
+from collections.abc import Coroutine
+
 import httpx
 import pytest
 
@@ -64,3 +66,15 @@ async def test_the_last_error_is_raised_once_attempts_run_out():
         await run(call)
     assert raised.value is error
     assert call.calls == 3
+
+
+async def test_a_plain_function_returning_a_coroutine_is_awaited_and_retried():
+    flaky = Flaky(status_error(502), failures=1)
+
+    def start() -> Coroutine[None, None, str]:  # not async: it returns the coroutine
+        return flaky()
+
+    result = await with_retries(start, attempts=3, initial_wait=0, max_wait=0)
+
+    assert result == "answer"
+    assert flaky.calls == 2

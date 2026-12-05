@@ -38,4 +38,10 @@ async def with_retries[T](
         wait=wait_random_exponential(multiplier=initial_wait, max=max_wait),
         reraise=True,
     )
-    return await retrying(call)
+    # Iterating, rather than `await retrying(call)`, awaits whatever `call` returns. tenacity
+    # only awaits coroutine functions, so a lambda returning a coroutine would come back
+    # unawaited and the request would never run.
+    async for attempt in retrying:
+        with attempt:
+            return await call()
+    raise AssertionError("unreachable: reraise=True re-raises the last error")
