@@ -44,3 +44,13 @@ async def test_a_missing_program_raises(tmp_path: Path, dependency: Dependency) 
         )
 
     assert caught.value.dependency is dependency
+
+
+async def test_feeds_stdin_to_the_process(tmp_path: Path) -> None:
+    script = "import sys; print(sys.stdin.read().upper(), end='')"
+
+    run = await AsyncioCommandRunner(dependency=Dependency.REVIEWER).run(
+        [sys.executable, "-c", script], cwd=tmp_path, env={}, timeout=10, stdin=b"piped"
+    )
+
+    assert run.stdout == "PIPED"

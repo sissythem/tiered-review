@@ -29,8 +29,9 @@ class CommandRunner(Protocol):
         cwd: Path,
         env: Mapping[str, str],
         timeout: float,  # noqa: ASYNC109
+        stdin: bytes | None = None,
     ) -> CompletedRun:
-        """Run argv without a shell and wait for it to exit.
+        """Run argv without a shell, feed it stdin when given, and wait for it to exit.
 
         Raises UpstreamTimeoutError when it outlives the timeout, and UpstreamError when it
         cannot be started.
@@ -52,20 +53,21 @@ class AsyncioCommandRunner:
         cwd: Path,
         env: Mapping[str, str],
         timeout: float,  # noqa: ASYNC109
+        stdin: bytes | None = None,
     ) -> CompletedRun:
         with _process_errors(self._dependency, argv[0], timeout):
             process = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=cwd,
                 env=dict(env),
-                stdin=asyncio.subprocess.DEVNULL,
+                stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 start_new_session=True,
             )
             try:
                 async with asyncio.timeout(timeout):
-                    stdout, stderr = await process.communicate()
+                    stdout, stderr = await process.communicate(stdin)
             except TimeoutError:
                 # The group may already be gone if it exited as the timer fired.
                 with contextlib.suppress(ProcessLookupError):
