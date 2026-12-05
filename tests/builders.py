@@ -15,7 +15,9 @@ from tiered_review.core.models import (
     ReviewThread,
     RiskTier,
     Severity,
+    Tier,
 )
+from tiered_review.render.marker import ReviewState
 
 REPOSITORY = "octo/widgets"
 HEAD_SHA = "a" * 40
@@ -126,4 +128,14 @@ def patched_file(
         additions=1,
         deletions=1,
         patch=patch,
+    )
+
+
+def review_state(*, tier: Tier = Tier.SIMPLE, reviewed: bool = True) -> ReviewState:
+    return ReviewState(head_sha=HEAD_SHA, base_sha=BASE_SHA, tier=tier, reviewed=reviewed)
+
+
+def finding_at(path: str, title: str, *, severity: Severity = Severity.BLOCKING) -> Finding:
+    return finding(severity=severity, start_line=12, end_line=14).model_copy(
+        update={"path": path, "title": title}
     )
