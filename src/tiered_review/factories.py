@@ -2,11 +2,20 @@
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+from tiered_review.adapters.claude_code import ClaudeCodeReviewer
+from tiered_review.adapters.git import GitHead
 from tiered_review.adapters.github.reader import GitHubReader
+from tiered_review.adapters.process import AsyncioCommandRunner
+from tiered_review.adapters.secrets import GitleaksScanner, remove_sensitive_files
 from tiered_review.adapters.systemone import SystemOneClassifier
+from tiered_review.core.errors import Dependency
+from tiered_review.core.models import Tier
+from tiered_review.core.repo_config import ReviewModels
+from tiered_review.core.reviewing import ReviewService
 from tiered_review.core.triage import TriageService
-from tiered_review.settings import ClassifierSettings, GitHubSettings
+from tiered_review.settings import ClassifierSettings, GitHubSettings, ReviewerSettings
 
 
 @asynccontextmanager
@@ -25,3 +34,33 @@ async def triage_service(
     ):
         # One GitHub reader serves both the pull request and the repository file protocols.
         yield TriageService(reader, reader, system_one, own_check=own_check)
+
+
+def review_service(
+    settings: ReviewerSettings, models: ReviewModels, *, workdir: Path
+) -> ReviewService:
+    """A review service for the checkout at workdir, using the repository's models."""
+    # Each runner names the tool it starts, so a failure blames the right dependency.
+    reviewer_runner = AsyncioCommandRunner(dependency=Dependency.REVIEWER)
+    reviewer = ClaudeCodeReviewer(
+        reviewer_runner,
+        workdir=workdir,
+        plugin_dir=settings.plugin_dir,
+        models={Tier.SIMPLE: models.simple, Tier.COMPLEX: models.complex},
+        max_turns={
+            Tier.SIMPLE: settings.simple_max_turns,
+            Tier.COMPLEX: settings.complex_max_turns,
+        },
+        timeout_seconds=settings.timeout_seconds,
+        claude_bin=settings.claude_bin,
+    )
+    scanner = GitleaksScanner(
+        AsyncioCommandRunner(dependency=Dependency.SECRET_SCANNER),
+        gitleaks_bin=settings.gitleaks_bin,
+    )
+    return ReviewService(
+        reviewer,
+        scanner,
+        remove_sensitive=remove_sensitive_files,
+        head_of=GitHead(reviewer_runner),
+    )

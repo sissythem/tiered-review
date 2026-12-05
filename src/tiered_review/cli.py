@@ -2,23 +2,28 @@
 
 import asyncio
 import json
+from collections import Counter
 from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated
 
 import typer
 import yaml
+from pydantic import ValidationError
 
 from tiered_review.core.errors import InvalidConfigError, TieredReviewError
+from tiered_review.core.models import Severity
 from tiered_review.core.policy import DEFAULT_RULES, PolicyRule
 from tiered_review.core.repo_config import CONFIG_PATH, RepoConfig, parse_repo_config
+from tiered_review.core.reviewing import ReviewRecord
 from tiered_review.core.triage import TriageRecord
-from tiered_review.factories import triage_service
+from tiered_review.factories import review_service, triage_service
 from tiered_review.observability import configure_logging, log_outcome, run_context
 from tiered_review.settings import (
     ClassifierSettings,
     GitHubSettings,
     LoggingSettings,
+    ReviewerSettings,
     load_settings,
 )
 
@@ -143,6 +148,74 @@ def _step_summary(record: TriageRecord) -> str:
         "",
         f"**{outcome}** at `{record.snapshot.head_sha[:7]}`",
         *(f"- {reason}" for reason in reasons),
+    )
+    return "\n".join(lines) + "\n\n"
+
+
+@app.command()
+def review(
+    triage_file: Annotated[Path, typer.Option("--triage", help="The triage record to review.")],
+    output: Annotated[Path, typer.Option(help="Where to write the review record as JSON.")],
+    workdir: Annotated[
+        Path, typer.Option(help="The checkout of the pull request at the triaged head.")
+    ] = Path(),
+    step_summary: Annotated[
+        Path | None, typer.Option(envvar="GITHUB_STEP_SUMMARY", hidden=True)
+    ] = None,
+) -> None:
+    """Review the triaged pull request and write the review record. A failed review exits 0."""
+    # The record carries a failed review, and the post step decides what it means.
+    triaged = _load_triage(triage_file)
+    try:
+        record = _review(triaged, workdir)
+    except TieredReviewError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    output.write_text(record.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    pull = f"{triaged.snapshot.repository}#{triaged.snapshot.number}"
+    detail = f" ({record.error})" if record.error is not None else ""
+    typer.echo(f"{pull} review {_review_outcome(record)}{detail}")
+    if step_summary is not None:
+        with step_summary.open("a", encoding="utf-8") as summary:
+            summary.write(_review_step_summary(pull, record))
+
+
+def _load_triage(file: Path) -> TriageRecord:
+    try:
+        return TriageRecord.model_validate_json(file.read_text(encoding="utf-8"))
+    except OSError as error:
+        typer.echo(f"cannot read {file}: {error.strerror}", err=True)
+        raise typer.Exit(1) from error
+    except ValidationError as error:
+        # The details are left out: they would quote the record, pull request body included.
+        typer.echo(f"{file} is not a triage record ({error.error_count()} errors)", err=True)
+        raise typer.Exit(1) from error
+
+
+def _review(triaged: TriageRecord, workdir: Path) -> ReviewRecord:
+    configure_logging(load_settings(LoggingSettings).format)
+    settings = load_settings(ReviewerSettings)
+    service = review_service(settings, triaged.config.models, workdir=workdir)
+    return asyncio.run(service.review(triaged, workdir))
+
+
+def _review_outcome(record: ReviewRecord) -> str:
+    if record.leaks:
+        return f"{record.run}: {len(record.leaks)} possible secrets"
+    if record.report is None:
+        return str(record.run)
+    counts = Counter(finding.severity for finding in record.report.findings)
+    by_severity = ", ".join(f"{counts[severity]} {severity}" for severity in Severity)
+    return f"{record.run}: {by_severity}, cost ${record.report.cost_usd:.2f}"
+
+
+def _review_step_summary(pull: str, record: ReviewRecord) -> str:
+    # The error is left out: it can quote the reviewer's output, and the summary renders as
+    # markdown. The job's own output has it.
+    lines = (
+        f"### tiered-review review of {pull}",
+        "",
+        f"**{_review_outcome(record)}** at `{record.head_sha[:7]}`",
     )
     return "\n".join(lines) + "\n\n"
 
