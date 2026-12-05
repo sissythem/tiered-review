@@ -13,6 +13,8 @@ dependencies = [
     "tenacity>=9.2.1",
     "pyyaml>=6.0.4",
     "typer>=0.27.3",
+    "pydantic-settings>=2.16.4",
+    "loguru>=0.8.0",
 ]
 
 [project.scripts]
@@ -82,8 +84,12 @@ source_modules = ["tiered_review.core"]
 forbidden_modules = [
     "tiered_review.adapters",
     "tiered_review.cli",
+    "tiered_review.settings",
+    "tiered_review.factories",
+    "tiered_review.observability",
     "httpx",
     "tenacity",
+    "loguru",
 ]
 
 [[tool.importlinter.contracts]]
