@@ -154,9 +154,12 @@ class FakeCommentPublisher:
         default_factory=dict[tuple[str, int, str], str]
     )
     upserts: int = 0
+    # Share one journal between fakes to see the order of writes across them.
+    journal: list[str] = field(default_factory=list[str])
 
     async def upsert_comment(self, repository: str, number: int, *, marker: str, body: str) -> str:
         self.upserts += 1
+        self.journal.append("comment")
         self.comments[(repository, number, marker)] = body
         return f"https://github.test/{repository}/pull/{number}#issuecomment-{marker}"
 
@@ -166,8 +169,11 @@ class FakeCheckPublisher:
     published: list[tuple[str, str, CheckReport]] = field(
         default_factory=list[tuple[str, str, CheckReport]]
     )
+    # Share one journal between fakes to see the order of writes across them.
+    journal: list[str] = field(default_factory=list[str])
 
     async def publish_check(self, repository: str, head_sha: str, check: CheckReport) -> None:
+        self.journal.append(f"check {check.conclusion}")
         self.published.append((repository, head_sha, check))
 
 
@@ -190,6 +196,8 @@ class FakeReviewPublisher:
     """Records each review, skipping an empty comment review as the real adapter does."""
 
     reviews: list[PublishedReview] = field(default_factory=list[PublishedReview])
+    # Share one journal between fakes to see the order of writes across them.
+    journal: list[str] = field(default_factory=list[str])
 
     async def publish_review(
         self,
@@ -203,6 +211,7 @@ class FakeReviewPublisher:
     ) -> None:
         if not findings and not approve:
             return
+        self.journal.append("approve" if approve else "review")
         self.reviews.append(PublishedReview(repository, number, head_sha, body, findings, approve))
 
 
@@ -215,9 +224,12 @@ class FakeApprovalDismisser:
 
     dismissed: int = 0
     calls: list[tuple[str, int, str]] = field(default_factory=list[tuple[str, int, str]])
+    # Share one journal between fakes to see the order of writes across them.
+    journal: list[str] = field(default_factory=list[str])
 
     async def dismiss_own_approvals(self, repository: str, number: int, *, message: str) -> int:
         self.calls.append((repository, number, message))
+        self.journal.append("dismiss")
         return self.dismissed
 
 
@@ -228,11 +240,14 @@ class FakeAutoMerger:
     result: AutoMergeResult = AutoMergeResult.ENABLED
     error: Exception | None = None
     calls: list[tuple[str, int, bool]] = field(default_factory=list[tuple[str, int, bool]])
+    # Share one journal between fakes to see the order of writes across them.
+    journal: list[str] = field(default_factory=list[str])
 
     async def set_automerge(
         self, repository: str, number: int, *, enabled: bool
     ) -> AutoMergeResult:
         self.calls.append((repository, number, enabled))
+        self.journal.append(f"automerge {'on' if enabled else 'off'}")
         if self.error is not None:
             raise self.error
         return self.result
@@ -244,10 +259,13 @@ class FakeMerger:
 
     error: Exception | None = None
     merges: list[tuple[str, int, str]] = field(default_factory=list[tuple[str, int, str]])
+    # Share one journal between fakes to see the order of writes across them.
+    journal: list[str] = field(default_factory=list[str])
 
     async def merge(self, repository: str, number: int, *, head_sha: str) -> None:
         if self.error is not None:
             raise self.error
+        self.journal.append("merge")
         self.merges.append((repository, number, head_sha))
 
 
