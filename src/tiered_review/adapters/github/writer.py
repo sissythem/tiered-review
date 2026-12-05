@@ -1,24 +1,23 @@
 """Writes the walkthrough comment and the gate check run to GitHub's REST API."""
 
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from typing import Literal, Self
 
 import httpx
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 
 from tiered_review.adapters.github import responses
-from tiered_review.adapters.retries import with_retries
-from tiered_review.core.errors import (
-    Dependency,
-    MalformedResponseError,
-    UpstreamError,
-    UpstreamTimeoutError,
+from tiered_review.adapters.github.http import (
+    API_URL,
+    TIMEOUT,
+    github_client,
+    pages,
+    upstream_errors,
 )
+from tiered_review.adapters.retries import with_retries
 from tiered_review.core.models import CheckConclusion, CheckReport
 
-_API_VERSION = "2026-03-10"
-_PER_PAGE = 100
 # GitHub rejects a check run whose output summary is longer than this many characters.
 SUMMARY_LIMIT = 65_535
 TRUNCATION_MARKER = "\n\n_Summary truncated to fit GitHub's limit._"
@@ -85,17 +84,11 @@ class GitHubWriter:
         token: str,
         *,
         author_login: str,
-        api_url: str = "https://api.github.com",
-        timeout: float = 15.0,  # noqa: ASYNC109
+        api_url: str = API_URL,
+        timeout: float = TIMEOUT,  # noqa: ASYNC109
     ) -> AsyncGenerator[Self]:
         """Yield a writer whose HTTP client is closed when the block exits."""
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": _API_VERSION,
-            "User-Agent": "tiered-review",
-        }
-        async with httpx.AsyncClient(base_url=api_url, headers=headers, timeout=timeout) as client:
+        async with github_client(token, api_url=api_url, timeout=timeout) as client:
             yield cls(client, author_login=author_login)
 
     async def upsert_comment(self, repository: str, number: int, *, marker: str, body: str) -> str:
@@ -124,7 +117,9 @@ class GitHubWriter:
     async def _own_comment(
         self, repository: str, number: int, marker: str
     ) -> responses.CommentDto | None:
-        async for page in self._comment_pages(f"/repos/{repository}/issues/{number}/comments"):
+        path = f"/repos/{repository}/issues/{number}/comments"
+        listed = pages(self._client, path, responses.COMMENTS.validate_json, self._retried)
+        async for page in listed:
             for comment in page:
                 if marker in comment.body and self._is_ours(comment):
                     return comment
@@ -132,19 +127,6 @@ class GitHubWriter:
 
     def _is_ours(self, comment: responses.CommentDto) -> bool:
         return comment.user is not None and comment.user.login.casefold() == self._author
-
-    async def _comment_pages(self, path: str) -> AsyncIterator[tuple[responses.CommentDto, ...]]:
-        """Yield each page, following the Link header's next URL, which carries the query."""
-        url: str | None = path
-        params: dict[str, int] | None = {"per_page": _PER_PAGE}
-        while url is not None:
-            request = self._client.build_request("GET", url, params=params)
-            with _upstream_errors(request.url.path):
-                response = await self._send(request, retry=True)
-                page = responses.COMMENTS.validate_json(response.content)
-            url = response.links.get("next", {}).get("url")
-            params = None
-            yield page
 
     async def _write[T](
         self,
@@ -156,9 +138,13 @@ class GitHubWriter:
         retry: bool,
     ) -> T:
         request = self._client.build_request(method, path, json=payload.model_dump(mode="json"))
-        with _upstream_errors(path):
+        with upstream_errors(path):
             response = await self._send(request, retry=retry)
             return parse(response.content)
+
+    async def _retried(self, request: httpx.Request) -> httpx.Response:
+        """Send a read, which is safe to repeat."""
+        return await self._send(request, retry=True)
 
     async def _send(self, request: httpx.Request, *, retry: bool) -> httpx.Response:
         async def attempt() -> httpx.Response:
@@ -182,23 +168,3 @@ def _fit_summary(summary: str) -> str:
     if len(summary) <= SUMMARY_LIMIT:
         return summary
     return summary[: SUMMARY_LIMIT - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER
-
-
-@contextmanager
-def _upstream_errors(path: str) -> Generator[None]:
-    """Translate HTTP and parsing failures. Messages name the path, never headers or the token."""
-    try:
-        yield
-    except httpx.TimeoutException as error:
-        raise UpstreamTimeoutError(Dependency.GITHUB, f"timed out on {path}") from error
-    except httpx.HTTPStatusError as error:
-        status = error.response.status_code
-        raise UpstreamError(Dependency.GITHUB, f"HTTP {status} on {path}") from error
-    except httpx.TransportError as error:
-        name = type(error).__name__
-        raise UpstreamError(Dependency.GITHUB, f"{name} on {path}") from error
-    except ValidationError as error:
-        count = error.error_count()
-        raise MalformedResponseError(
-            Dependency.GITHUB, f"unexpected response from {path} ({count} errors)"
-        ) from error

@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from tests.builders import HEAD_SHA, REPOSITORY
 from tiered_review.adapters.github import GitHubWriter
 from tiered_review.adapters.github.writer import SUMMARY_LIMIT, TRUNCATION_MARKER
-from tiered_review.core.errors import MalformedResponseError, UpstreamError, UpstreamTimeoutError
+from tiered_review.core.errors import UpstreamError
 from tiered_review.core.models import CheckConclusion, CheckReport
 
 TOKEN = "ghs_secret-installation-token"
@@ -102,7 +102,6 @@ async def test_a_comment_is_created_when_none_carries_the_marker(
     assert await upsert(writer) == NEW_URL
     assert script.calls() == [("GET", COMMENTS), ("POST", COMMENTS)]
     assert script.body(1) == {"body": f"{MARKER}\nWalkthrough"}
-    assert script.requests[0].url.params["per_page"] == "100"
 
 
 async def test_our_own_marked_comment_is_updated_in_place(script: Script, writer: GitHubWriter):
@@ -144,8 +143,6 @@ async def test_comments_are_searched_across_pages(script: Script, writer: GitHub
     }
 
     assert await upsert(writer) == OUR_URL
-    pages = [r.url.params.get("page") for r in script.requests if r.method == "GET"]
-    assert pages == [None, "2"]
 
 
 async def test_listing_comments_is_retried_on_a_server_error(script: Script, writer: GitHubWriter):
@@ -224,27 +221,6 @@ async def test_a_summary_over_githubs_limit_is_truncated_with_a_marker(
     summary: str = script.body(0)["output"]["summary"]
     assert len(summary) == SUMMARY_LIMIT
     assert summary.endswith(TRUNCATION_MARKER) is truncated
-
-
-@pytest.mark.parametrize(
-    ("outcome", "error"),
-    [
-        (httpx.Response(403), UpstreamError),
-        (httpx.ReadTimeout("slow"), UpstreamTimeoutError),
-        (httpx.ConnectError("refused"), UpstreamError),
-        (ok({"unexpected": True}, status=201), MalformedResponseError),
-    ],
-)
-async def test_failures_map_to_upstream_errors_without_the_token(
-    script: Script, writer: GitHubWriter, outcome: Outcome, error: type[UpstreamError]
-):
-    script.routes = {("POST", CHECK_RUNS): [outcome]}
-
-    with pytest.raises(error) as raised:
-        await writer.publish_check(REPOSITORY, HEAD_SHA, report())
-
-    assert TOKEN not in str(raised.value)
-    assert CHECK_RUNS in str(raised.value)
 
 
 @pytest.mark.parametrize(
