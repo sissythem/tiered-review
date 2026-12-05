@@ -20,11 +20,16 @@ BASE_SHA = "b" * 40
 
 
 def changed_file(
-    path: str = "src/app.py", *, additions: int = 3, deletions: int = 1
+    path: str = "src/app.py",
+    *,
+    additions: int = 3,
+    deletions: int = 1,
+    previous_path: str | None = None,
 ) -> ChangedFile:
     return ChangedFile(
         path=path,
-        status=FileStatus.MODIFIED,
+        status=FileStatus.MODIFIED if previous_path is None else FileStatus.RENAMED,
+        previous_path=previous_path,
         additions=additions,
         deletions=deletions,
         patch="@@ -1,1 +1,3 @@\n-old\n+new\n+newer\n+newest",
