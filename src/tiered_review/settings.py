@@ -1,5 +1,6 @@
 """Settings read from the environment, one class per area, each with its own prefix."""
 
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import Field, SecretStr, ValidationError
@@ -31,6 +32,22 @@ class ClassifierSettings(BaseSettings):
     base_url: str = "https://openrouter.ai/api/v1"
     model: str = "~typesafe/jev-latest"
     timeout: Annotated[float, Field(gt=0, description="Seconds per request")] = 30.0
+
+
+class ReviewerSettings(BaseSettings):
+    """The review run. Models come from the repository's config, and Claude Code reads its own
+    ANTHROPIC_API_KEY from the environment the reviewer passes through."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="TIERED_REVIEW_REVIEWER_", extra="forbid", frozen=True
+    )
+
+    claude_bin: str = "claude"
+    plugin_dir: Annotated[Path, Field(description="The tiered-review Claude Code plugin")]
+    simple_max_turns: Annotated[int, Field(ge=1)] = 20
+    complex_max_turns: Annotated[int, Field(ge=1)] = 60
+    timeout_seconds: Annotated[float, Field(gt=0, description="For the whole review run")] = 1800
+    gitleaks_bin: str = "gitleaks"
 
 
 class LoggingSettings(BaseSettings):

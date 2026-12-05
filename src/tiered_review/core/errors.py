@@ -30,5 +30,9 @@ class MalformedResponseError(UpstreamError):
     """The dependency answered, but the answer does not fit the expected shape."""
 
 
+class StaleCheckoutError(TieredReviewError):
+    """The checkout is not the commit triage read, so a review would judge different code."""
+
+
 class InvalidConfigError(TieredReviewError):
     """The repository's configuration file is not valid YAML or does not fit the schema."""
