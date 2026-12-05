@@ -57,6 +57,7 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers --strict-config"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = ["integration: runs a real external tool and skips when it is not installed"]
 
 [tool.coverage.run]
 branch = true

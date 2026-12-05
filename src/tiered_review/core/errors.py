@@ -7,6 +7,7 @@ class Dependency(StrEnum):
     GITHUB = "github"
     CLASSIFIER = "classifier"
     REVIEWER = "reviewer"
+    SECRET_SCANNER = "secret_scanner"
 
 
 class TieredReviewError(Exception):
