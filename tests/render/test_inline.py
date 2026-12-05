@@ -86,3 +86,22 @@ def test_the_suggestion_is_left_byte_for_byte_since_it_may_be_committed():
     comment = render_finding_comment(with_text(suggestion=code))
 
     assert f"```suggestion\n{code}```" in comment
+
+
+GITHUB_TOKEN = "ghp_" + "a1B2c3D4" * 5
+
+
+@pytest.mark.parametrize("field", ["title", "body"])
+def test_a_credential_in_model_text_is_redacted(field: str):
+    comment = render_finding_comment(with_text(**{field: f"Leaked {GITHUB_TOKEN} here"}))
+
+    assert GITHUB_TOKEN not in comment
+    assert "Leaked [redacted] here" in comment
+
+
+def test_a_suggestion_holding_a_credential_is_withheld_not_half_redacted():
+    comment = render_finding_comment(with_text(suggestion=f'TOKEN = "{GITHUB_TOKEN}"\n'))
+
+    assert GITHUB_TOKEN not in comment
+    assert "```" not in comment
+    assert comment.endswith("\n\n_A suggestion was withheld because it contained a credential._")

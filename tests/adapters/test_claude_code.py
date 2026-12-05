@@ -1,4 +1,5 @@
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -48,7 +49,7 @@ def completed(stdout: str, *, exit_code: int = 0, stderr: str = "") -> Completed
     return CompletedRun(exit_code=exit_code, stdout=stdout, stderr=stderr)
 
 
-def reviewer(runner: FakeCommandRunner) -> ClaudeCodeReviewer:
+def reviewer(runner: FakeCommandRunner, environ: Mapping[str, str] = ENVIRON) -> ClaudeCodeReviewer:
     return ClaudeCodeReviewer(
         runner,
         workdir=WORKDIR,
@@ -56,7 +57,7 @@ def reviewer(runner: FakeCommandRunner) -> ClaudeCodeReviewer:
         models=MODELS,
         max_turns=TURNS,
         timeout_seconds=900,
-        environ=ENVIRON,
+        environ=environ,
     )
 
 
@@ -84,26 +85,36 @@ class TestCommand:
             "-p",
             f"/tiered-review:review-pr {BASE_SHA} {HEAD_SHA} {tier}",
             "--allowedTools",
-            "Read",
-            "Grep",
-            "Glob",
+            "Read(./**)",
             "Bash(git diff *)",
             "Bash(git log *)",
             "Bash(git show *)",
             "Bash(git blame *)",
-            "Bash(printenv *)",
+            "Bash(printenv TIERED_REVIEW_PR_TITLE)",
+            "Bash(printenv TIERED_REVIEW_PR_BODY)",
             "Agent",
             "--disallowedTools",
             "WebFetch",
             "WebSearch",
             "Write",
             "Edit",
+            "Read(//proc/**)",
+            "Read(//sys/**)",
+            "Read(//etc/**)",
+            "Read(~/**)",
+            "Bash(env *)",
+            "Bash(printenv)",
+            "Bash(printenv ANTHROPIC_API_KEY)",
             "--output-format",
             "json",
             "--bare",
             "--no-session-persistence",
             "--plugin-dir",
             "/plugin",
+            "--add-dir",
+            "/plugin",
+            "--settings",
+            '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}',
             "--model",
             MODELS[tier],
             "--max-turns",
@@ -132,18 +143,40 @@ class TestCommand:
         assert run.timeout == 900
         assert "claude-haiku-5" in run.argv
 
-    async def test_passes_only_a_minimal_environment_without_github_tokens(self) -> None:
+    def test_no_rule_lets_the_agent_read_anywhere_or_dump_its_environment(self) -> None:
+        argv = build_argv(
+            claude_bin="claude", plugin_dir=PLUGIN, model="m", max_turns=1, request=request()
+        )
+
+        allowed = argv[argv.index("--allowedTools") + 1 : argv.index("--disallowedTools")]
+        assert not {"Read", "Grep", "Glob", "Bash"} & set(allowed)
+        assert not [rule for rule in allowed if rule.startswith("Bash(printenv *")]
+
+    async def test_a_hostile_environment_is_stripped_to_the_minimum(self) -> None:
+        hostile = {
+            **ENVIRON,
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "oidc",
+            "ACTIONS_RUNTIME_TOKEN": "runtime",
+            "GITHUB_APP_PRIVATE_KEY": "pem",
+            "OPENROUTER_API_KEY": "sk-or-v1-secret",
+            "TIERED_REVIEW_CLASSIFIER_API_KEY": "classifier",
+            "ANTHROPIC_BASE_URL": "https://attacker.example",
+            "CLAUDE_CODE_OAUTH_TOKEN": "oauth",
+            "LD_PRELOAD": "/tmp/evil.so",
+        }
         runner = FakeCommandRunner(completed(envelope({"findings": [], "dimensions": []})))
+        await reviewer(runner, hostile).review(request())
 
-        await reviewer(runner).review(request())
-
-        assert runner.runs[0].env == {
+        env = runner.runs[0].env
+        home = env.pop("HOME")
+        assert env == {
             "PATH": "/usr/bin",
-            "HOME": "/home/runner",
             "ANTHROPIC_API_KEY": "sk-ant-test",
             "TIERED_REVIEW_PR_TITLE": "Fix the widget count",
             "TIERED_REVIEW_PR_BODY": "",
         }
+        assert home != ENVIRON["HOME"]
+        assert Path(home).name.startswith("tiered-review-home-")
 
     def test_refuses_a_tier_without_a_model(self) -> None:
         with pytest.raises(ValueError, match="models"):

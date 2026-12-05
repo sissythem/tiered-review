@@ -19,7 +19,16 @@
 
 **The model never decides.** The review agent returns findings as data. Deterministic code checks them against the diff (`core/findings.py`), and `core/decide.py` alone decides the check conclusion, approval and auto-merge. Anything the review cannot vouch for (a failed or skipped run, an unknown injection probability, an unresolved human thread) withholds approval.
 
-**No write token in the reviewer.** The agent runs with a minimal environment, with no GitHub token (`adapters/claude_code.py`, `build_environment`). Its tools are an allow list of read-only ones; web access, writing and editing are denied, and `dontAsk` refuses anything not listed. Bare mode stops it loading hooks, settings, MCP servers or `CLAUDE.md` from the checkout, which the author controls.
+**No write token in the reviewer.** The agent runs with a minimal environment built from an allow list: `PATH`, the Anthropic API key it cannot run without, and the pull request's title and body (`adapters/claude_code.py`, `build_environment`). GitHub, Actions, OpenRouter and classifier variables never reach it, and its home is a fresh empty directory rather than the runner's. Bare mode stops it loading hooks, settings, MCP servers or `CLAUDE.md` from the checkout, which the author controls.
+
+**The reviewer can read the checkout and little else.** Its tools are an allow list, and `dontAsk` refuses anything not on it (`ALLOWED_TOOLS`, `DISALLOWED_TOOLS`):
+
+- `Read(./**)` limits file reads to the checkout; Claude Code applies `Read` rules to Grep and Glob too. The plugin's rubrics are added with `--add-dir`.
+- `permissions.blockReadsOutsideWorkingDirectories` makes the file tools, and the read-only shell commands Claude Code runs unprompted such as `cat`, refuse anything outside those two directories.
+- Deny rules for `/proc`, `/sys`, `/etc` and `~` sit on top. Deny beats allow, and Claude Code also applies them to the file-reading shell commands it recognises. `/proc/self/environ` is how a process's key would otherwise leak.
+- `printenv` is allowed for exactly the two pull request variables. `env`, a bare `printenv` and `printenv ANTHROPIC_API_KEY` are denied. Web access, writing and editing are denied.
+
+**Credentials are redacted before anything is posted.** `core/redaction.py` replaces credential-shaped strings (Anthropic, OpenAI and OpenRouter keys, GitHub tokens, AWS access keys, Slack tokens, private key blocks, JWTs) with `[redacted]` in every model-written title, body and suggestion (`render/inline.py`, `render/walkthrough.py`). A suggestion that held one is withheld entirely rather than posted half-redacted, because a human might commit it. Each pattern needs a vendor prefix or a fixed structure, so commit shas and other hex survive.
 
 **Secrets are found before the model runs.** gitleaks scans the commits the pull request adds with its default rules only (`adapters/secrets.py`); the repository's `.gitleaks.toml`, `.gitleaksignore` and inline allow comments are ignored, because the pull request could edit them. A hit skips the review. `remove_sensitive_files` then deletes `.env` files, keys and credential files from the checkout as a second layer.
 
@@ -37,7 +46,7 @@
 
 - **A determined injection.** Regexes catch common phrasings and cheap obfuscation. Paraphrases, other languages, instructions spread over several lines of a diff, or text hidden in a file whose patch GitHub omits (binary or very large) will get past them. Confusable letters from other scripts, such as Cyrillic "а" for Latin "a", are not folded by NFKC. The classifier is the second net, and it can miss too.
 - **Suppressed findings on a complex pull request.** An injection that gets through can make the reviewer miss real problems. That is why a complex pull request is never auto-merged, and a human still merges it.
-- **Exfiltration through findings.** The agent may read files and its own environment, which includes the Anthropic API key, and findings are posted as comments. An injection that gets through could ask it to quote either. The fix is to stop the agent reading its own key and anything outside the checkout; it is not done yet. Until then, run the reviewer only where its key is cheap to rotate, and check out with `persist-credentials: false` so no GitHub token is left in `.git/config`.
+- **A determined exfiltration.** The Anthropic key is still in the agent's process, and Bash rules match command text, not programs: Claude Code says plainly that a deny rule is not a boundary around a program run another way. An injection that gets through might still find a route to the key, and then encode it (base64, reversed, split across findings) so the redaction does not recognise it. Secrets in formats the table does not know also get through. So give the reviewer a dedicated, spend-limited key that is cheap to rotate, and check out with `persist-credentials: false` so no GitHub token is left in `.git/config` inside the checkout the agent can read.
 - **A malicious maintainer.** Someone who can edit the base branch can change the config, the policy and this tool.
 - **Gaps in gitleaks.** Secrets its default rules do not recognise reach the model.
 
