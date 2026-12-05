@@ -3,6 +3,11 @@ name: tiered-review
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # `@tiered-review` commands, run from the default branch's copy of this file. Safe here: only
+  # trusted authors can command, the comment never reaches a shell, the job holding the App
+  # token runs no pull request code, and the review keeps the same-repository guard.
+  issue_comment: # zizmor: ignore[dangerous-triggers]
+    types: [created]
 
 permissions: {}
 
