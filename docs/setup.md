@@ -1,0 +1,96 @@
+# Setting up tiered-review on a repository
+
+tiered-review runs as a reusable GitHub Actions workflow, [`review.yml`](../.github/workflows/review.yml). It needs a GitHub App to post as, two API keys, a small caller workflow and, optionally, a config file. Allow about twenty minutes.
+
+## 1. Create a GitHub App
+
+The App is the identity that comments, approves and merges. Using an App rather than `GITHUB_TOKEN` means its approval counts towards branch protection and its merges trigger other workflows.
+
+1. Go to **Settings → Developer settings → GitHub Apps → New GitHub App** (under your organisation's settings for an organisation-owned repository).
+2. Give it a name; its bot login will be `<app-slug>[bot]`. Any homepage URL will do.
+3. Untick **Webhook → Active**. The workflow calls the App; nothing calls back.
+4. Under **Repository permissions**, grant:
+
+   | Permission    | Access         | Used to                                                        |
+   | ------------- | -------------- | -------------------------------------------------------------- |
+   | Checks        | Read and write | publish the `tiered-review` check                              |
+   | Contents      | Read-only      | (read and write for the `automerge` mode, which merges)        |
+   | Metadata      | Read-only      | required by GitHub                                             |
+   | Pull requests | Read and write | post the walkthrough and inline review, approve, set auto-merge |
+
+5. Create the App, then **Install App** on the repository, choosing **Only select repositories**.
+6. On the App's page, note the **Client ID** and generate a **private key**.
+7. In the repository, under **Settings → Secrets and variables → Actions**, add:
+   - `TIERED_REVIEW_APP_ID`: the Client ID (the numeric App ID works too);
+   - `TIERED_REVIEW_APP_PRIVATE_KEY`: the whole `.pem` file, header and footer included.
+
+The workflow mints a token for the current repository only, which lasts for the posting step.
+
+## 2. Get the API keys
+
+- **OpenRouter**, for the triage classifier (Jev): create a key at [openrouter.ai](https://openrouter.ai/settings/keys).
+- **Anthropic**, for the Claude Code review: create a key in the [Anthropic Console](https://console.anthropic.com/settings/keys).
+
+Use a dedicated key for each, with a spend limit. The review agent can read its own key, so a key that is cheap to rotate limits the damage if one leaks (see [security](security.md)). Store them as `TIERED_REVIEW_OPENROUTER_API_KEY` and `TIERED_REVIEW_ANTHROPIC_API_KEY`.
+
+## 3. Add the workflow and the config
+
+Add `.github/workflows/tiered-review.yml`:
+
+```yaml
+name: tiered-review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  tiered-review:
+    # Pin to a full commit SHA; the tool is installed from the same commit.
+    uses: sissythem/tiered-review/.github/workflows/review.yml@<commit-sha> # <version>
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    secrets:
+      openrouter-api-key: ${{ secrets.TIERED_REVIEW_OPENROUTER_API_KEY }}
+      anthropic-api-key: ${{ secrets.TIERED_REVIEW_ANTHROPIC_API_KEY }}
+      app-id: ${{ secrets.TIERED_REVIEW_APP_ID }}
+      app-private-key: ${{ secrets.TIERED_REVIEW_APP_PRIVATE_KEY }}
+```
+
+The workflow takes two optional inputs: `check-name` (default `tiered-review`) and `tool-ref`, a ref of this repository to install the tool from instead of the workflow's own commit.
+
+Calling it from another repository needs this one to be public, or a private repository whose **Settings → Actions → Access** allows it.
+
+It runs only for pull requests from branches of the same repository. A fork's pull request gets no secrets, and running a fork's code next to them would be unsafe, so forks are skipped.
+
+This repository's own caller is the same, with a local `uses:` and an `if: vars.TIERED_REVIEW_ENABLED == 'true'` guard, so it stays off until the secrets exist. Set that variable once they do.
+
+Then add `.github/tiered-review.yml` and start in `shadow` mode, which posts nothing on the pull request:
+
+```yaml
+version: 1
+mode: shadow
+```
+
+Every field is described in [configuration](configuration.md). The file is read from the base branch, so it takes effect once merged.
+
+## 4. Optional repository settings
+
+- **Settings → General → Allow auto-merge**: needed for the `automerge` mode.
+- **Make `tiered-review` a required check** in a branch ruleset, so a pull request cannot merge before the review is in.
+- **Dismiss stale pull request approvals when new commits are pushed**, in the same ruleset. The tool dismisses its own approval when it no longer holds, and this catches the gap between a push and the next run.
+
+## 5. Raise the mode
+
+Change `mode` in `.github/tiered-review.yml` one step at a time, watching a few pull requests at each:
+
+1. **`shadow`**: triage and the would-be outcome go to the job summary and artefacts. Check the tiers look right.
+2. **`comment`**: also posts the walkthrough and inline findings. Check the findings are worth reading.
+3. **`approve`**: may also approve pull requests it finds nothing wrong with.
+4. **`automerge`**: may also enable auto-merge on simple pull requests. Needs **Allow auto-merge** and the App's contents permission set to read and write.
+
+Complex pull requests are never auto-merged, in any mode.

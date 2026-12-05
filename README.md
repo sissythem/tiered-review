@@ -39,6 +39,15 @@ flowchart LR
 - **Review** runs Claude Code with focused subagents (intent, correctness, tests, standards, design and more). They read the repository, not only the diff.
 - **Posting** is deterministic code, not the model: it validates findings, writes a walkthrough comment and inline comments, and decides whether to approve.
 
+## Quick start
+
+1. Create a GitHub App, install it on the repository and store its ID and private key as secrets.
+2. Store an OpenRouter key and an Anthropic key as secrets, ideally dedicated keys with spend limits.
+3. Add a workflow that calls [`review.yml`](.github/workflows/review.yml) on `pull_request`, and a `.github/tiered-review.yml` with `mode: shadow`.
+4. Raise the mode as the results earn trust: `shadow`, `comment`, `approve`, `automerge`.
+
+[Setup](docs/setup.md) walks through each step, with the workflow to copy.
+
 ## Status
 
 Early development. See the [roadmap](docs/roadmap.md).

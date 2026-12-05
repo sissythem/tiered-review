@@ -1,0 +1,26 @@
+name: tiered-review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  tiered-review:
+    # Off until the repository variable is set, which is done once the secrets and the
+    # GitHub App are in place; without them every pull request would get a failing run.
+    if: vars.TIERED_REVIEW_ENABLED == 'true'
+    # The local path runs the workflow and the tool from the pull request's own commit, so
+    # changes to either are tried on the pull request that makes them. The `$/` form zizmor
+    # prefers is not yet understood by actionlint.
+    uses: ./.github/workflows/review.yml # zizmor: ignore[self-repository]
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    secrets:
+      openrouter-api-key: ${{ secrets.TIERED_REVIEW_OPENROUTER_API_KEY }}
+      anthropic-api-key: ${{ secrets.TIERED_REVIEW_ANTHROPIC_API_KEY }}
+      app-id: ${{ secrets.TIERED_REVIEW_APP_ID }}
+      app-private-key: ${{ secrets.TIERED_REVIEW_APP_PRIVATE_KEY }}
