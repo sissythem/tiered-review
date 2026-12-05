@@ -17,6 +17,7 @@ CI runs these, and `uvx pre-commit install` runs them before each commit:
 | Types (strict) | `uv run pyright` |
 | Architecture | `uv run lint-imports` |
 | Tests (90% branch coverage) | `uv run pytest --cov` |
+| Config schema up to date (a test) | `uv run tiered-review schema > schema/tiered-review.schema.json` |
 | Workflows | actionlint, zizmor |
 | Secrets | gitleaks |
 

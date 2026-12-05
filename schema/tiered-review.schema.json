@@ -1,0 +1,193 @@
+{
+  "$defs": {
+    "GateSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "draft": {
+          "default": true,
+          "title": "Draft",
+          "type": "boolean"
+        },
+        "unresolved_threads": {
+          "$ref": "#/$defs/ThreadGate",
+          "default": "human"
+        },
+        "failed_checks": {
+          "default": true,
+          "title": "Failed Checks",
+          "type": "boolean"
+        }
+      },
+      "title": "GateSettings",
+      "type": "object"
+    },
+    "Mode": {
+      "description": "How far the tool may act. Each mode includes everything the modes before it allow.",
+      "enum": [
+        "shadow",
+        "comment",
+        "approve",
+        "automerge"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "PolicyConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "default": [],
+          "description": "Rules added to the defaults; the defaults cannot be removed",
+          "items": {
+            "$ref": "#/$defs/PolicyRule"
+          },
+          "title": "Rules",
+          "type": "array"
+        }
+      },
+      "title": "PolicyConfig",
+      "type": "object"
+    },
+    "PolicyRule": {
+      "additionalProperties": false,
+      "properties": {
+        "patterns": {
+          "items": {
+            "description": "Glob matched against the whole path",
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Patterns",
+          "type": "array"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "patterns",
+        "reason"
+      ],
+      "title": "PolicyRule",
+      "type": "object"
+    },
+    "ReviewModels": {
+      "additionalProperties": false,
+      "properties": {
+        "simple": {
+          "default": "claude-sonnet-5-5",
+          "description": "Claude model for simple reviews",
+          "minLength": 1,
+          "title": "Simple",
+          "type": "string"
+        },
+        "complex": {
+          "default": "claude-opus-5-5",
+          "description": "Claude model for complex reviews",
+          "minLength": 1,
+          "title": "Complex",
+          "type": "string"
+        },
+        "verifier": {
+          "default": "claude-haiku-5-5",
+          "description": "Claude model that checks findings",
+          "minLength": 1,
+          "title": "Verifier",
+          "type": "string"
+        }
+      },
+      "title": "ReviewModels",
+      "type": "object"
+    },
+    "ThreadGate": {
+      "enum": [
+        "human",
+        "all",
+        "none"
+      ],
+      "title": "ThreadGate",
+      "type": "string"
+    },
+    "TierSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "threshold": {
+          "default": 0.8,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Threshold",
+          "type": "number"
+        },
+        "max_changed_lines": {
+          "default": 200,
+          "description": "Additions plus deletions, not counting lockfiles",
+          "minimum": 1,
+          "title": "Max Changed Lines",
+          "type": "integer"
+        }
+      },
+      "title": "TierSettings",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1,
+      "default": 1,
+      "description": "Schema version of this file",
+      "title": "Version",
+      "type": "integer"
+    },
+    "mode": {
+      "$ref": "#/$defs/Mode",
+      "default": "shadow",
+      "description": "shadow: job summary only; comment: post the review; approve: may approve; automerge: may enable auto-merge on simple pull requests"
+    },
+    "context": {
+      "default": "",
+      "description": "Background on the repository given to reviewers",
+      "maxLength": 4000,
+      "title": "Context",
+      "type": "string"
+    },
+    "policy": {
+      "$ref": "#/$defs/PolicyConfig",
+      "default": {
+        "rules": []
+      },
+      "description": "Paths that rule out the simple tier"
+    },
+    "gates": {
+      "$ref": "#/$defs/GateSettings",
+      "default": {
+        "draft": true,
+        "unresolved_threads": "human",
+        "failed_checks": true
+      },
+      "description": "Conditions that keep a pull request off the simple tier"
+    },
+    "tier": {
+      "$ref": "#/$defs/TierSettings",
+      "default": {
+        "threshold": 0.8,
+        "max_changed_lines": 200
+      },
+      "description": "Classifier threshold and size cap for the simple tier"
+    },
+    "models": {
+      "$ref": "#/$defs/ReviewModels",
+      "default": {
+        "simple": "claude-sonnet-5-5",
+        "complex": "claude-opus-5-5",
+        "verifier": "claude-haiku-5-5"
+      },
+      "description": "Claude models used for each kind of review"
+    }
+  },
+  "title": "RepoConfig",
+  "type": "object"
+}

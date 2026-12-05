@@ -27,3 +27,7 @@ class UpstreamTimeoutError(UpstreamError):
 
 class MalformedResponseError(UpstreamError):
     """The dependency answered, but the answer does not fit the expected shape."""
+
+
+class InvalidConfigError(TieredReviewError):
+    """The repository's configuration file is not valid YAML or does not fit the schema."""
