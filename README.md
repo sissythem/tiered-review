@@ -43,6 +43,8 @@ flowchart LR
 
 Early development. See the [roadmap](docs/roadmap.md).
 
+What the tool defends against, and what it does not: [security](docs/security.md).
+
 ## Development
 
 Needs [uv](https://docs.astral.sh/uv/) and Python 3.14.
