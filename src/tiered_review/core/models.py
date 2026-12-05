@@ -208,3 +208,10 @@ class CheckReport(Schema):
         if self.conclusion not in _CHECK_REPORT_CONCLUSIONS:
             raise ValueError(f"a published check cannot conclude {self.conclusion.value!r}")
         return self
+
+
+class MarkedComment(Schema):
+    """A pull request comment carrying a marker. Anyone can write one, so check the author."""
+
+    body: str
+    author: Annotated[str | None, Field(description="The login; None for a deleted account")]

@@ -17,7 +17,13 @@ from tiered_review.adapters.github.http import (
 )
 from tiered_review.adapters.retries import with_retries
 from tiered_review.core.errors import Dependency, MalformedResponseError, UpstreamError
-from tiered_review.core.models import ChangedFile, CheckRun, PullRequestSnapshot, ReviewThread
+from tiered_review.core.models import (
+    ChangedFile,
+    CheckRun,
+    MarkedComment,
+    PullRequestSnapshot,
+    ReviewThread,
+)
 
 _NOT_FOUND = 404
 # GitHub lists at most this many files for one pull request.
@@ -41,7 +47,10 @@ query($owner: String!, $name: String!, $number: Int!, $after: String) {
 
 
 class GitHubReader:
-    """Implements PullRequestReader and RepositoryFileReader. Every call is a retried read."""
+    """Implements PullRequestReader, RepositoryFileReader and CommentReader.
+
+    Every call is a retried read.
+    """
 
     def __init__(
         self,
@@ -92,6 +101,19 @@ class GitHubReader:
         if response.status_code == _NOT_FOUND:
             return None
         return response.text
+
+    async def last_marked_comment(
+        self, repository: str, number: int, *, marker: str
+    ) -> MarkedComment | None:
+        # GitHub lists issue comments oldest first, so the last match is the newest.
+        path = f"/repos/{repository}/issues/{number}/comments"
+        found: responses.CommentDto | None = None
+        async for page in pages(self._client, path, responses.COMMENTS.validate_json, self._send):
+            found = next((c for c in reversed(page) if marker in c.body), found)
+        if found is None:
+            return None
+        author = found.user.login if found.user is not None else None
+        return MarkedComment(body=found.body, author=author)
 
     async def _files(self, path: str) -> list[ChangedFile]:
         files: list[ChangedFile] = []

@@ -9,6 +9,7 @@ from tiered_review.core.models import (
     CheckReport,
     ClassifierVerdict,
     Finding,
+    MarkedComment,
     PullRequestSnapshot,
     ReviewReport,
     ReviewRequest,
@@ -21,6 +22,7 @@ from tiered_review.core.protocols import (
     CheckPublisher,
     Classifier,
     CommentPublisher,
+    CommentReader,
     Merger,
     PullRequestReader,
     RepositoryFileReader,
@@ -88,11 +90,26 @@ class FakeRepositoryFileReader:
         return self.files.get((repository, path, ref))
 
 
+@dataclass
+class FakeCommentReader:
+    """Serves one marked comment, or none, whatever the pull request."""
+
+    comment: MarkedComment | None = None
+    calls: list[tuple[str, int, str]] = field(default_factory=list[tuple[str, int, str]])
+
+    async def last_marked_comment(
+        self, repository: str, number: int, *, marker: str
+    ) -> MarkedComment | None:
+        self.calls.append((repository, number, marker))
+        return self.comment
+
+
 # Pyright proves each fake satisfies its protocol.
 _reader: type[PullRequestReader] = FakePullRequestReader
 _classifier: type[Classifier] = FakeClassifier
 _reviewer: type[Reviewer] = FakeReviewer
 _file_reader: type[RepositoryFileReader] = FakeRepositoryFileReader
+_comment_reader: type[CommentReader] = FakeCommentReader
 
 
 @dataclass(frozen=True)
@@ -101,6 +118,7 @@ class RecordedRun:
     cwd: Path
     env: dict[str, str]
     timeout: float
+    stdin: bytes | None = None
 
 
 @dataclass
@@ -118,8 +136,9 @@ class FakeCommandRunner:
         cwd: Path,
         env: Mapping[str, str],
         timeout: float,  # noqa: ASYNC109
+        stdin: bytes | None = None,
     ) -> CompletedRun:
-        self.runs.append(RecordedRun(tuple(argv), cwd, dict(env), timeout))
+        self.runs.append(RecordedRun(tuple(argv), cwd, dict(env), timeout, stdin))
         if self.error is not None:
             raise self.error
         return self.completed

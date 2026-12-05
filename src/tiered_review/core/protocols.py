@@ -8,6 +8,7 @@ from tiered_review.core.models import (
     CheckReport,
     ClassifierVerdict,
     Finding,
+    MarkedComment,
     PullRequestSnapshot,
     ReviewReport,
     ReviewRequest,
@@ -27,6 +28,17 @@ class PullRequestReader(Protocol):
 class RepositoryFileReader(Protocol):
     async def read_file(self, repository: str, path: str, ref: str) -> str | None:
         """Read a file's text at the given ref. None means the file does not exist there.
+
+        Raises UpstreamError (or a subclass) when GitHub fails or answers unexpectedly.
+        """
+        ...
+
+
+class CommentReader(Protocol):
+    async def last_marked_comment(
+        self, repository: str, number: int, *, marker: str
+    ) -> MarkedComment | None:
+        """The newest comment on the pull request containing the marker, by anyone, or None.
 
         Raises UpstreamError (or a subclass) when GitHub fails or answers unexpectedly.
         """

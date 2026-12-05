@@ -13,6 +13,7 @@ from tiered_review.core.models import (
     CheckConclusion,
     CheckRun,
     FileStatus,
+    MarkedComment,
     PullRequestSnapshot,
     ReviewThread,
 )
@@ -297,3 +298,44 @@ async def test_read_file_returns_none_when_the_file_is_absent(script: Script, re
     script.routes = {f"/repos/{REPOSITORY}/contents/missing.yml": [httpx.Response(404)]}
 
     assert await reader.read_file(REPOSITORY, "missing.yml", "main") is None
+
+
+COMMENTS = f"/repos/{REPOSITORY}/issues/7/comments"
+MARKER = "<!-- tiered-review:state "
+
+
+def comment(body: str, login: str | None = "app[bot]") -> Json:
+    user = None if login is None else {"login": login, "type": "Bot"}
+    return {"id": 1, "html_url": "https://github.test/c", "body": body, "user": user}
+
+
+async def test_the_newest_marked_comment_wins_across_pages(script: Script, reader: GitHubReader):
+    next_link = {"Link": f'<{API}{COMMENTS}?per_page=100&page=2>; rel="next"'}
+    first = [comment(f"{MARKER}one -->"), comment(f"{MARKER}two -->", "mallory")]
+    second = [comment(f"{MARKER}three -->", "bob"), comment("no marker here")]
+    script.routes = {COMMENTS: [ok(first, headers=next_link), httpx.Response(502), ok(second)]}
+
+    found = await reader.last_marked_comment(REPOSITORY, 7, marker=MARKER)
+
+    assert found == MarkedComment(body=f"{MARKER}three -->", author="bob")
+    assert script.paths() == [COMMENTS] * 3
+
+
+@pytest.mark.parametrize(
+    ("comments", "expected"),
+    [
+        pytest.param([comment("plain")], None, id="no-marker"),
+        pytest.param([], None, id="no-comments"),
+        pytest.param(
+            [comment(f"{MARKER}x -->", None)],
+            MarkedComment(body=f"{MARKER}x -->", author=None),
+            id="deleted-account",
+        ),
+    ],
+)
+async def test_a_marked_comment_may_be_absent_or_authorless(
+    script: Script, reader: GitHubReader, comments: list[Json], expected: MarkedComment | None
+):
+    script.routes = {COMMENTS: [ok(comments)]}
+
+    assert await reader.last_marked_comment(REPOSITORY, 7, marker=MARKER) == expected
