@@ -162,3 +162,17 @@ def decision_input(
         gate_blockers=gate_blockers,
         injection_probability=injection_probability,
     )
+
+
+def finding_on(
+    path: str,
+    start_line: int,
+    end_line: int | None = None,
+    *,
+    severity: Severity = Severity.SUGGESTION,
+    title: str = "Off-by-one in the count",
+) -> Finding:
+    end = start_line if end_line is None else end_line
+    return finding(severity=severity, start_line=start_line, end_line=end).model_copy(
+        update={"path": path, "title": title}
+    )
