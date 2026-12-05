@@ -9,20 +9,22 @@ from typing import Annotated
 
 import typer
 import yaml
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from tiered_review.core.errors import InvalidConfigError, TieredReviewError
 from tiered_review.core.models import Severity
 from tiered_review.core.policy import DEFAULT_RULES, PolicyRule
+from tiered_review.core.posting import PostRecord
 from tiered_review.core.repo_config import CONFIG_PATH, RepoConfig, parse_repo_config
 from tiered_review.core.reviewing import ReviewRecord
 from tiered_review.core.triage import TriageRecord
-from tiered_review.factories import review_service, triage_service
+from tiered_review.factories import post_service, review_service, triage_service
 from tiered_review.observability import configure_logging, log_outcome, run_context
 from tiered_review.settings import (
     ClassifierSettings,
     GitHubSettings,
     LoggingSettings,
+    PublisherSettings,
     ReviewerSettings,
     load_settings,
 )
@@ -181,14 +183,18 @@ def review(
 
 
 def _load_triage(file: Path) -> TriageRecord:
+    return _load_record(file, TriageRecord, "a triage record")
+
+
+def _load_record[R: BaseModel](file: Path, model: type[R], noun: str) -> R:
     try:
-        return TriageRecord.model_validate_json(file.read_text(encoding="utf-8"))
+        return model.model_validate_json(file.read_text(encoding="utf-8"))
     except OSError as error:
         typer.echo(f"cannot read {file}: {error.strerror}", err=True)
         raise typer.Exit(1) from error
     except ValidationError as error:
         # The details are left out: they would quote the record, pull request body included.
-        typer.echo(f"{file} is not a triage record ({error.error_count()} errors)", err=True)
+        typer.echo(f"{file} is not {noun} ({error.error_count()} errors)", err=True)
         raise typer.Exit(1) from error
 
 
@@ -217,6 +223,81 @@ def _review_step_summary(pull: str, record: ReviewRecord) -> str:
         "",
         f"**{_review_outcome(record)}** at `{record.head_sha[:7]}`",
     )
+    return "\n".join(lines) + "\n\n"
+
+
+@app.command()
+def post(
+    triage_file: Annotated[Path, typer.Option("--triage", help="The triage record.")],
+    review_file: Annotated[
+        Path | None, typer.Option("--review", help="The review record; absent for triage only.")
+    ] = None,
+    check_name: Annotated[str, typer.Option(help="This job's own check run.")] = "tiered-review",
+    step_summary: Annotated[
+        Path | None, typer.Option(envvar="GITHUB_STEP_SUMMARY", hidden=True)
+    ] = None,
+) -> None:
+    """Publish the outcome on the pull request. A stale head and shadow mode are successes."""
+    triaged = _load_triage(triage_file)
+    reviewed = (
+        None if review_file is None else _load_record(review_file, ReviewRecord, "a review record")
+    )
+    try:
+        record = _post(triaged, reviewed, check_name=check_name)
+    except TieredReviewError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    pull = f"{triaged.snapshot.repository}#{triaged.snapshot.number}"
+    typer.echo(f"{pull} {_post_outcome(record)}")
+    if step_summary is not None:
+        with step_summary.open("a", encoding="utf-8") as summary:
+            summary.write(_post_step_summary(pull, record))
+
+
+def _post(triaged: TriageRecord, reviewed: ReviewRecord | None, *, check_name: str) -> PostRecord:
+    configure_logging(load_settings(LoggingSettings).format)
+    github = load_settings(GitHubSettings)
+    publisher = load_settings(PublisherSettings)
+    with run_context(triaged.snapshot.repository, triaged.snapshot.number):
+        return asyncio.run(_run_post(github, publisher, triaged, reviewed, check_name))
+
+
+async def _run_post(
+    github: GitHubSettings,
+    publisher: PublisherSettings,
+    triaged: TriageRecord,
+    reviewed: ReviewRecord | None,
+    check_name: str,
+) -> PostRecord:
+    async with post_service(github, publisher, check_name=check_name) as service:
+        return await service.post(triaged, reviewed)
+
+
+def _post_outcome(record: PostRecord) -> str:
+    if record.stale:
+        return "stale: a newer commit arrived, nothing written"
+    if record.outcome is None:
+        return "skipped"
+    outcome = record.outcome
+    parts = (
+        str(outcome.conclusion),
+        "approved" if outcome.approve else "not approved",
+        f"{record.kept_findings} findings posted, {record.dropped_findings} dropped",
+        *(() if record.merge is None else (record.merge,)),
+        *(() if outcome.publish else ("shadow: nothing written",)),
+    )
+    return ", ".join(parts)
+
+
+def _post_step_summary(pull: str, record: PostRecord) -> str:
+    lines = [f"### tiered-review post to {pull}", "", f"**{_post_outcome(record)}**"]
+    if record.outcome is not None:
+        lines += (f"- {reason}" for reason in record.outcome.reasons)
+    if record.comment_url is not None:
+        lines += ["", f"[Walkthrough]({record.comment_url})"]
+    # Shadow wrote nothing, so the summary is the only place to read what would have been.
+    if record.outcome is not None and not record.outcome.publish and record.walkthrough:
+        lines += ["", "#### Would-be walkthrough", "", record.walkthrough]
     return "\n".join(lines) + "\n\n"
 
 

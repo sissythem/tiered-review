@@ -23,6 +23,19 @@ class GitHubSettings(BaseSettings):
     api_url: str = "https://api.github.com"
 
 
+class PublisherSettings(BaseSettings):
+    """What only the post command needs. Kept apart from GitHubSettings, so the read-only
+    commands do not require it."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="TIERED_REVIEW_GITHUB_", extra="forbid", frozen=True
+    )
+
+    app_login: Annotated[
+        str, Field(min_length=1, description="The token's own login, such as `my-app[bot]`")
+    ]
+
+
 class ClassifierSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="TIERED_REVIEW_CLASSIFIER_", extra="forbid", frozen=True
