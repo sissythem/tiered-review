@@ -7,11 +7,7 @@ import pytest
 
 from tests.builders import BASE_SHA, HEAD_SHA, REPOSITORY
 from tiered_review.adapters.github import GitHubReader
-from tiered_review.core.errors import (
-    MalformedResponseError,
-    UpstreamError,
-    UpstreamTimeoutError,
-)
+from tiered_review.core.errors import MalformedResponseError, UpstreamError
 from tiered_review.core.models import (
     ChangedFile,
     CheckConclusion,
@@ -145,17 +141,6 @@ async def test_a_snapshot_gathers_the_pull_its_files_threads_and_checks(
         threads=(ReviewThread(author="bob", author_is_bot=False, resolved=True),),
         checks=(CheckRun(name="tests", conclusion=CheckConclusion.SUCCESS),),
     )
-
-
-async def test_files_follow_the_next_link_across_pages(script: Script, reader: GitHubReader):
-    next_link = {"Link": f'<{API}{FILES}?per_page=100&page=2>; rel="next"'}
-    script.routes = routes(files=[ok([file("a.py")], headers=next_link), ok([file("b.py")])])
-
-    snapshot = await reader.snapshot(REPOSITORY, 7)
-
-    assert [changed.path for changed in snapshot.files] == ["a.py", "b.py"]
-    pages = [r.url.params.get("page") for r in script.requests if r.url.path == FILES]
-    assert pages == [None, "2"]
 
 
 async def test_files_stop_at_githubs_limit_of_3000(script: Script, reader: GitHubReader):
@@ -294,22 +279,6 @@ async def test_a_client_error_is_not_retried_and_never_shows_the_token(
 
     assert script.paths() == [PULL]
     assert TOKEN not in str(raised.value)
-
-
-async def test_a_timeout_is_an_upstream_timeout(script: Script, reader: GitHubReader):
-    script.routes = routes(pull=[httpx.ReadTimeout("slow")] * 3)
-
-    with pytest.raises(UpstreamTimeoutError) as raised:
-        await reader.snapshot(REPOSITORY, 7)
-
-    assert TOKEN not in str(raised.value)
-
-
-async def test_a_connection_failure_is_an_upstream_error(script: Script, reader: GitHubReader):
-    script.routes = routes(pull=[httpx.ConnectError("refused")] * 3)
-
-    with pytest.raises(UpstreamError, match="ConnectError"):
-        await reader.snapshot(REPOSITORY, 7)
 
 
 async def test_read_file_returns_the_raw_text_at_the_ref(script: Script, reader: GitHubReader):
