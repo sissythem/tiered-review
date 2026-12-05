@@ -1,11 +1,12 @@
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 import yaml
+from loguru import logger
 from typer.testing import CliRunner
 
 from tests.builders import REPOSITORY, changed_file, snapshot, verdict
@@ -100,10 +101,13 @@ def test_committed_schema_matches_the_generated_one():
 
 
 @pytest.fixture
-def triage_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def triage_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """The required secrets, set to placeholders; the service itself comes from fakes."""
     monkeypatch.setenv("TIERED_REVIEW_GITHUB_TOKEN", "ghp-placeholder")
     monkeypatch.setenv("TIERED_REVIEW_CLASSIFIER_API_KEY", "or-placeholder")
+    monkeypatch.delenv("TIERED_REVIEW_LOG_FORMAT", raising=False)
+    yield
+    logger.remove()
 
 
 def serve(monkeypatch: pytest.MonkeyPatch, reader: PullRequestReader, classifier: Classifier):

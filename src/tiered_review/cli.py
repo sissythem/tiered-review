@@ -14,7 +14,13 @@ from tiered_review.core.policy import DEFAULT_RULES, PolicyRule
 from tiered_review.core.repo_config import CONFIG_PATH, RepoConfig, parse_repo_config
 from tiered_review.core.triage import TriageRecord
 from tiered_review.factories import triage_service
-from tiered_review.settings import ClassifierSettings, GitHubSettings, load_settings
+from tiered_review.observability import configure_logging, log_outcome, run_context
+from tiered_review.settings import (
+    ClassifierSettings,
+    GitHubSettings,
+    LoggingSettings,
+    load_settings,
+)
 
 app = typer.Typer(add_completion=False)
 
@@ -97,9 +103,13 @@ def triage(
 
 
 def _triage(repository: str, number: int, *, own_check: str) -> TriageRecord:
+    configure_logging(load_settings(LoggingSettings).format)
     github = load_settings(GitHubSettings)
     classifier = load_settings(ClassifierSettings)
-    return asyncio.run(_run_triage(github, classifier, repository, number, own_check))
+    with run_context(repository, number):
+        record = asyncio.run(_run_triage(github, classifier, repository, number, own_check))
+        log_outcome(record)
+    return record
 
 
 async def _run_triage(

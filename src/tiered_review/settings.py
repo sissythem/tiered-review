@@ -6,6 +6,7 @@ from pydantic import Field, SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from tiered_review.core.errors import TieredReviewError
+from tiered_review.observability import LogFormat
 
 
 class SettingsError(TieredReviewError):
@@ -30,6 +31,12 @@ class ClassifierSettings(BaseSettings):
     base_url: str = "https://openrouter.ai/api/v1"
     model: str = "~typesafe/jev-latest"
     timeout: Annotated[float, Field(gt=0, description="Seconds per request")] = 30.0
+
+
+class LoggingSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="TIERED_REVIEW_LOG_", extra="forbid", frozen=True)
+
+    format: LogFormat = LogFormat.TEXT
 
 
 def load_settings[S: BaseSettings](settings: type[S]) -> S:
