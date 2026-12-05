@@ -84,3 +84,13 @@ forbidden_modules = [
     "httpx",
     "tenacity",
 ]
+
+[[tool.importlinter.contracts]]
+name = "The renderers are pure: no adapter or HTTP library"
+type = "forbidden"
+source_modules = ["tiered_review.render"]
+forbidden_modules = [
+    "tiered_review.adapters",
+    "httpx",
+    "tenacity",
+]
