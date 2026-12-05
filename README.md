@@ -1,6 +1,21 @@
+<div align="center">
+
 # tiered-review
 
-Tiered AI pull-request reviews for GitHub.
+**Tiered AI pull-request reviews for GitHub.**
+
+[![CI](https://github.com/sissythem/tiered-review/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sissythem/tiered-review/actions/workflows/ci.yml)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+[![Python 3.14+](https://img.shields.io/badge/python-3.14+-blue.svg)](https://www.python.org/downloads/)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![Checked with pyright](https://microsoft.github.io/pyright/img/pyright_badge.svg)](https://microsoft.github.io/pyright/)
+[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://pre-commit.com/)
+[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow.svg)](https://www.conventionalcommits.org)
+
+</div>
+
+---
 
 Most pull requests don't need the same review. A typo fix and a change to the deployment pipeline carry very different risk, yet AI reviewers usually spend the same effort on both, and humans review both. `tiered-review` spends review effort in proportion to risk:
 
