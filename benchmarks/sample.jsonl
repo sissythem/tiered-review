@@ -1,0 +1,13 @@
+{"repository": "psf/requests", "number": 6806, "label": "simple", "note": "one-word typo in a docstring"}
+{"repository": "psf/requests", "number": 6581, "label": "simple", "note": "one-word typo in a docstring"}
+{"repository": "encode/httpx", "number": 3703, "label": "simple", "note": "typo in the SSL docs"}
+{"repository": "pallets/flask", "number": 5650, "label": "simple", "note": "typo in a docs page"}
+{"repository": "pydantic/pydantic", "number": 14226, "label": "simple", "note": "typo in a Rust code comment"}
+{"repository": "psf/requests", "number": 7401, "label": "simple", "note": "adds 13 lines of tests, no code change"}
+{"repository": "encode/httpx", "number": 3045, "label": "complex", "note": "changes digest authentication"}
+{"repository": "psf/requests", "number": 6667, "label": "complex", "note": "shares the TLS context across threads to speed up concurrent use"}
+{"repository": "encode/httpx", "number": 535, "label": "complex", "note": "fixes a race in concurrent stream reads"}
+{"repository": "netbox-community/netbox", "number": 23859, "label": "complex", "note": "renumbers database migrations; four lines, but the order decides what runs"}
+{"repository": "pallets/flask", "number": 5945, "label": "complex", "note": "changes every CI workflow"}
+{"repository": "psf/requests", "number": 7419, "label": "complex", "note": "three-line CI change adding a free-threaded Python to the matrix"}
+{"repository": "psf/requests", "number": 6925, "label": "complex", "note": "Dependabot bump of a CI action; triage skips bot authors"}

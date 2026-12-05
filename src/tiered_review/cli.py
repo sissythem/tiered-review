@@ -11,6 +11,7 @@ import typer
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from tiered_review.benchmark.command import benchmark
 from tiered_review.core.errors import InvalidConfigError, TieredReviewError
 from tiered_review.core.models import Severity
 from tiered_review.core.policy import DEFAULT_RULES, PolicyRule
@@ -311,3 +312,6 @@ def _path_verdict(config: RepoConfig, path: str) -> str:
         if rule is not None:
             return f"disqualified by {origin} rule ({rule.reason})"
     return "simple-eligible"
+
+
+app.command()(benchmark)
