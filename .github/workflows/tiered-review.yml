@@ -21,6 +21,11 @@ jobs:
     # image, the latest release, so tool changes are tried once released. The `$/` form zizmor
     # prefers is not yet understood by actionlint.
     uses: ./.github/workflows/review.yml # zizmor: ignore[self-repository]
+    with:
+      # The last released image, not the default (the version in the branch): a pull
+      # request that bumps the version would otherwise ask for an image that only exists
+      # after it merges and is tagged. CI builds and tests the pull request's own image.
+      image: ghcr.io/sissythem/tiered-review:latest
     permissions:
       contents: read
       pull-requests: read
