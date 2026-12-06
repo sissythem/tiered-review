@@ -1,8 +1,9 @@
 """A deterministic scan for text in a pull request that tries to steer the AI reviewer.
 
 The classifier also estimates this, but a model can be argued with; these rules cannot. A hit
-means no AI approval, so a human reviews the pull request. Misses are expected: the rules catch
-the common phrasings and the cheap obfuscations, not a determined attacker.
+means no AI approval, so a human reviews the pull request. The scan is one layer: the classifier,
+the reviewer's lack of a write token and the rule that a complex pull request is never
+auto-merged limit what a miss costs.
 
 Only text that can steer a review of the head is scanned: the title, the body and the added
 lines of each patch. Paths are not exempt, not even tests or fixtures, because the pull request

@@ -2,9 +2,8 @@
 
 The review agent runs with an API key in its environment and reads text an attacker wrote.
 If an injection talks it into quoting a secret, this is the last check before the secret
-lands in a pull request comment. It recognises formats, not secrets: a key that has been
-encoded or split up gets through, which is why the reviewer's key should be a dedicated,
-spend-limited one.
+lands in a pull request comment. It is one layer among several, and the reviewer's key should
+be a dedicated, spend-limited one so that a leak is cheap to contain.
 """
 
 import re
