@@ -17,7 +17,12 @@ from tests.fakes import (
     FakePullRequestReader,
     FakeRepositoryFileReader,
 )
-from tiered_review.core.errors import Dependency, InvalidConfigError, UpstreamError
+from tiered_review.core.errors import (
+    Dependency,
+    InvalidConfigError,
+    RateLimitedError,
+    UpstreamError,
+)
 from tiered_review.core.models import CheckConclusion, MarkedComment, PullRequestSnapshot, Tier
 from tiered_review.core.repo_config import CONFIG_PATH, Mode
 from tiered_review.core.triage import SKIP_LABEL, SkipReason, TriageRecord, TriageService
@@ -95,18 +100,29 @@ async def test_decides_the_tier(
     assert record.snapshot == pull
 
 
-async def test_a_classifier_outage_takes_the_careful_path_instead_of_failing():
-    outage = UpstreamError(Dependency.CLASSIFIER, "HTTP 503 on /systemone")
-
+@pytest.mark.parametrize(
+    ("outage", "reason"),
+    [
+        (UpstreamError(Dependency.CLASSIFIER, "HTTP 503 on /systemone"), "classifier unavailable"),
+        (
+            RateLimitedError(Dependency.CLASSIFIER, "HTTP 429 on /systemone", retry_after=30),
+            "classifier rate-limited (OpenRouter)",
+        ),
+    ],
+    ids=["unavailable", "rate-limited"],
+)
+async def test_a_classifier_outage_takes_the_careful_path_instead_of_failing(
+    outage: UpstreamError, reason: str
+):
     record = await service(snapshot(), FakeClassifier(verdict(), error=outage)).triage(
         REPOSITORY, 7
     )
 
     assert record.triage is not None
     assert record.triage.tier is Tier.COMPLEX
-    assert record.triage.reasons == ("classifier unavailable",)
+    assert record.triage.reasons == (reason,)
     assert record.triage.verdict is None
-    assert record.classifier_error == "classifier: HTTP 503 on /systemone"
+    assert record.classifier_error == str(outage)
 
 
 async def test_reads_the_config_from_the_base_commit_never_the_head():

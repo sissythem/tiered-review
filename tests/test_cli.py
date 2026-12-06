@@ -30,8 +30,8 @@ from tests.fakes import (
 )
 from tiered_review import cli
 from tiered_review.cli import app
-from tiered_review.core.decide import ReviewRun
-from tiered_review.core.errors import Dependency, UpstreamError
+from tiered_review.core.decide import REVIEW_RATE_LIMITED, ReviewRun
+from tiered_review.core.errors import Dependency, RateLimitedError, UpstreamError
 from tiered_review.core.models import (
     PullRequestSnapshot,
     SecretLeak,
@@ -180,6 +180,24 @@ def test_triage_writes_the_record_and_the_step_summary(
 
 
 @pytest.mark.usefixtures("triage_env")
+def test_a_rate_limited_classifier_adds_a_note(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    limited = RateLimitedError(Dependency.CLASSIFIER, "HTTP 429 on /systemone")
+    serve(
+        monkeypatch, FakePullRequestReader.serving(snapshot()), FakeClassifier(verdict(), limited)
+    )
+    summary = tmp_path / "summary.md"
+
+    result = runner.invoke(
+        app, triage_args(tmp_path / "triage.json"), env={"GITHUB_STEP_SUMMARY": str(summary)}
+    )
+
+    note = "note: classifier rate-limited (OpenRouter), so the pull request takes the complex tier"
+    assert result.exit_code == 0, result.output
+    assert result.stdout.splitlines()[-1] == note
+    assert f"\n> {note}\n" in summary.read_text(encoding="utf-8")
+
+
+@pytest.mark.usefixtures("triage_env")
 def test_triage_counts_a_skip_as_success(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     pull = snapshot(draft=True)
     serve(monkeypatch, FakePullRequestReader.serving(pull), FakeClassifier(verdict()))
@@ -322,6 +340,23 @@ def test_a_failed_review_is_recorded_and_exits_zero(
     )
     written = ReviewRecord.model_validate_json(output.read_text(encoding="utf-8"))
     assert written.run is ReviewRun.FAILED
+
+
+@pytest.mark.usefixtures("review_env")
+def test_a_rate_limited_review_says_how_to_retry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    error = RateLimitedError(Dependency.REVIEWER, "Anthropic API rate-limited or overloaded")
+    serve_review(monkeypatch, FakeReviewer(report(), error=error))
+    summary = tmp_path / "summary.md"
+
+    result = runner.invoke(
+        app,
+        review_args(write_triage(tmp_path), tmp_path / "review.json"),
+        env={"GITHUB_STEP_SUMMARY": str(summary)},
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout.splitlines()[-1] == f"note: {REVIEW_RATE_LIMITED}"
+    assert f"\n> {REVIEW_RATE_LIMITED}\n" in summary.read_text(encoding="utf-8")
 
 
 @pytest.mark.usefixtures("review_env")

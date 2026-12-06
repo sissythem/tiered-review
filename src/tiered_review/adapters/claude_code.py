@@ -11,7 +11,12 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from tiered_review.adapters.process import CommandRunner, CompletedRun
-from tiered_review.core.errors import Dependency, MalformedResponseError, UpstreamError
+from tiered_review.core.errors import (
+    Dependency,
+    MalformedResponseError,
+    RateLimitedError,
+    UpstreamError,
+)
 from tiered_review.core.models import (
     Dimension,
     Finding,
@@ -63,6 +68,18 @@ PERMISSION_MODE = "dontAsk"
 _INHERITED_VARIABLES = ("PATH", "ANTHROPIC_API_KEY")
 _STDERR_TAIL = 500
 _REASON_LIMIT = 300
+# 429 is the API's rate limit and 529 its overload. Claude Code has already retried both by the
+# time a run fails on one, so the review is not run again.
+_RATE_LIMIT_STATUSES = frozenset({429, 529})
+# Matched only against a failed run's own error text, never a review's result, where the same
+# words could be a finding about the reviewed code.
+_RATE_LIMITED = re.compile(
+    r"rate_limit_error|overloaded_error|\brate[ -]limit(?:ed|s)?\b"
+    r"|\bAPI Error: (?:Repeated )?(?:429|529)\b|Request rejected \(429\)"
+    r"|temporarily limiting requests",
+    re.IGNORECASE,
+)
+_RATE_LIMITED_PREFIX = "Anthropic API rate-limited or overloaded"
 _FENCED = re.compile(r"\A```(?:json)?[ \t]*\n(?P<body>.*)\n```\Z", re.DOTALL)
 
 
@@ -129,6 +146,8 @@ class _Envelope(BaseModel):
     is_error: bool
     subtype: str = ""
     result: str | None = None
+    api_error_status: int | None = None
+    errors: tuple[str, ...] = ()
     total_cost_usd: Annotated[float, Field(ge=0.0)]
 
 
@@ -200,7 +219,11 @@ class ClaudeCodeReviewer:
 def _envelope(run: CompletedRun) -> _Envelope:
     if run.exit_code != 0:
         tail = run.stderr.strip()[-_STDERR_TAIL:] or "no stderr"
-        raise UpstreamError(Dependency.REVIEWER, f"claude exited with {run.exit_code}: {tail}")
+        message = f"claude exited with {run.exit_code}: {tail}"
+        # A failure inside the run is printed as the result on stdout, not on stderr.
+        if _RATE_LIMITED.search(run.stderr) or _RATE_LIMITED.search(run.stdout):
+            raise RateLimitedError(Dependency.REVIEWER, f"{_RATE_LIMITED_PREFIX}; {message}")
+        raise UpstreamError(Dependency.REVIEWER, message)
     try:
         envelope = _Envelope.model_validate_json(run.stdout)
     except ValidationError as error:
@@ -208,8 +231,19 @@ def _envelope(run: CompletedRun) -> _Envelope:
             Dependency.REVIEWER, "claude printed no usable JSON envelope"
         ) from error
     if envelope.is_error:
-        raise UpstreamError(Dependency.REVIEWER, f"the review run failed ({envelope.subtype})")
+        message = f"the review run failed ({envelope.subtype})"
+        if _is_rate_limited(envelope):
+            raise RateLimitedError(Dependency.REVIEWER, f"{_RATE_LIMITED_PREFIX}; {message}")
+        raise UpstreamError(Dependency.REVIEWER, message)
     return envelope
+
+
+def _is_rate_limited(envelope: _Envelope) -> bool:
+    """Whether a failed run ended on the API's rate limit or overload."""
+    if envelope.api_error_status in _RATE_LIMIT_STATUSES:
+        return True
+    texts = (envelope.result or "", *envelope.errors)
+    return any(_RATE_LIMITED.search(text) for text in texts)
 
 
 def _review(envelope: _Envelope) -> _Review:

@@ -1,6 +1,7 @@
 """The tier decision: simple only when the classifier is confident and nothing in code objects."""
 
 import math
+from enum import StrEnum
 from typing import Annotated
 
 from pydantic import Field
@@ -20,6 +21,13 @@ from tiered_review.core.policy import Disqualifier
 
 # There is deliberately no label that forces simple: that would let anyone skip the review.
 FORCE_COMPLEX_LABEL = "tiered-review:complex"
+
+
+class ClassifierOutage(StrEnum):
+    """Why there is no verdict, worded as the tier reason humans read."""
+
+    UNAVAILABLE = "classifier unavailable"
+    RATE_LIMITED = "classifier rate-limited (OpenRouter)"
 
 
 class TierSettings(Schema):
@@ -45,11 +53,15 @@ def decide_tier(
     disqualifiers: tuple[Disqualifier, ...],
     gate_blockers: tuple[GateBlocker, ...],
     settings: TierSettings,
+    outage: ClassifierOutage = ClassifierOutage.UNAVAILABLE,
 ) -> TriageResult:
-    """Simple only when every check passes; otherwise complex, listing every reason."""
+    """Simple only when every check passes; otherwise complex, listing every reason.
+
+    `outage` names why `verdict` is missing; it is ignored when there is a verdict.
+    """
     lines = changed_lines(snapshot)
     reasons = (
-        *_verdict_reasons(verdict, settings.threshold),
+        *_verdict_reasons(verdict, settings.threshold, outage),
         *_disqualifier_reasons(disqualifiers),
         *_gate_reasons(gate_blockers),
         *_size_reasons(lines, settings.max_changed_lines),
@@ -72,9 +84,11 @@ def changed_lines(snapshot: PullRequestSnapshot) -> int:
     )
 
 
-def _verdict_reasons(verdict: ClassifierVerdict | None, threshold: float) -> tuple[str, ...]:
+def _verdict_reasons(
+    verdict: ClassifierVerdict | None, threshold: float, outage: ClassifierOutage
+) -> tuple[str, ...]:
     if verdict is None:
-        return ("classifier unavailable",)
+        return (outage.value,)
     confidences = (
         ("review effort light", verdict.review_effort[ReviewEffort.LIGHT]),
         ("risk low", verdict.risk_tier[RiskTier.LOW]),

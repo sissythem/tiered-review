@@ -2,7 +2,13 @@ import pytest
 from pydantic import ValidationError
 
 from tests.builders import decision_input, finding
-from tiered_review.core.decide import DecisionInput, Outcome, ReviewRun, decide
+from tiered_review.core.decide import (
+    REVIEW_RATE_LIMITED,
+    DecisionInput,
+    Outcome,
+    ReviewRun,
+    decide,
+)
 from tiered_review.core.gates import GateBlocker, GateKind
 from tiered_review.core.models import CheckConclusion, Severity, Tier
 from tiered_review.core.repo_config import Mode
@@ -76,6 +82,16 @@ NEVER_AUTOMERGED = "complex pull requests are never auto-merged"
             False,
             ("review failed",),
             id="failed review",
+        ),
+        pytest.param(
+            decision_input(review_run=ReviewRun.FAILED).model_copy(
+                update={"review_rate_limited": True}
+            ),
+            NEUTRAL,
+            False,
+            False,
+            (REVIEW_RATE_LIMITED,),
+            id="rate-limited review names the remedy",
         ),
         pytest.param(
             decision_input(review_run=ReviewRun.SKIPPED_SECRETS),

@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import httpx
 from pydantic import ValidationError
 
+from tiered_review.adapters.retries import status_error
 from tiered_review.core.errors import (
     Dependency,
     MalformedResponseError,
@@ -56,8 +57,7 @@ def upstream_errors(path: str) -> Generator[None]:
     except httpx.TimeoutException as error:
         raise UpstreamTimeoutError(Dependency.GITHUB, f"timed out on {path}") from error
     except httpx.HTTPStatusError as error:
-        status = error.response.status_code
-        raise UpstreamError(Dependency.GITHUB, f"HTTP {status} on {path}") from error
+        raise status_error(Dependency.GITHUB, error, path) from error
     except httpx.TransportError as error:
         name = type(error).__name__
         raise UpstreamError(Dependency.GITHUB, f"{name} on {path}") from error

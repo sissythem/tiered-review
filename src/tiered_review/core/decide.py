@@ -48,6 +48,9 @@ class DecisionInput(Schema):
         Probability | None, Field(description="None when the classifier was unavailable")
     ]
     injection_threshold: Probability = 0.5
+    review_rate_limited: Annotated[
+        bool, Field(description="The failed review was refused by the API's rate limit")
+    ] = False
 
 
 _GATE_CONCLUSIONS = frozenset(
@@ -73,6 +76,9 @@ class Outcome(Schema):
         return self
 
 
+# The CLI retries the API itself, so a run that still hit the limit is left to a human to rerun.
+REVIEW_RATE_LIMITED = "Anthropic API rate-limited; comment `@tiered-review review` to retry"
+
 # A lookup rather than a branch, so a new ReviewRun fails loudly until it has a reason.
 _RUN_REASONS: dict[ReviewRun, str | None] = {
     ReviewRun.COMPLETED: None,
@@ -89,7 +95,7 @@ def decide(facts: DecisionInput) -> Outcome:
     mode = Mode.AUTOMERGE if facts.mode is Mode.SHADOW else facts.mode
     blocking = _blocking_reasons(facts.findings)
     unvouched = (
-        *_run_reasons(facts.review_run),
+        *_run_reasons(facts.review_run, rate_limited=facts.review_rate_limited),
         *_injection_reasons(facts.injection_probability, facts.injection_threshold),
         *_thread_reasons(facts.gate_blockers),
         *_mode_reasons(mode),
@@ -121,7 +127,9 @@ def _blocking_reasons(findings: tuple[Finding, ...]) -> tuple[str, ...]:
     return (f"{count} blocking {noun}",)
 
 
-def _run_reasons(review_run: ReviewRun) -> tuple[str, ...]:
+def _run_reasons(review_run: ReviewRun, *, rate_limited: bool) -> tuple[str, ...]:
+    if review_run is ReviewRun.FAILED and rate_limited:
+        return (REVIEW_RATE_LIMITED,)
     reason = _RUN_REASONS[review_run]
     return () if reason is None else (reason,)
 

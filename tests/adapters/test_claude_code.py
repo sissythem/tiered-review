@@ -11,6 +11,7 @@ from tiered_review.adapters.process import CompletedRun
 from tiered_review.core.errors import (
     Dependency,
     MalformedResponseError,
+    RateLimitedError,
     UpstreamError,
     UpstreamTimeoutError,
 )
@@ -272,3 +273,75 @@ class TestRunFailures:
 
         with pytest.raises(UpstreamTimeoutError):
             await reviewer(runner).review(request())
+
+
+def failed_envelope(**fields: object) -> str:
+    """A failed run's envelope, as Claude Code prints it when an API error ends the turn."""
+    return json.dumps(
+        {"type": "result", "subtype": "success", "is_error": True, "total_cost_usd": 0.1, **fields}
+    )
+
+
+class TestRateLimits:
+    @pytest.mark.parametrize(
+        "run",
+        [
+            completed(failed_envelope(api_error_status=429, result="API Error")),
+            completed(failed_envelope(api_error_status=529, result="API Error")),
+            completed(failed_envelope(result='API Error: 429 {"type":"rate_limit_error"}')),
+            completed(failed_envelope(result="API Error: Repeated 529 Overloaded errors")),
+            completed(
+                failed_envelope(subtype="error_during_execution", errors=["overloaded_error"])
+            ),
+            completed("", exit_code=1, stderr="Error: Request rejected (429)"),
+            completed("", exit_code=1, stderr="Server is temporarily limiting requests"),
+            completed(failed_envelope(result="API Error: 429 rate limited"), exit_code=1),
+        ],
+        ids=[
+            "status-429",
+            "status-529",
+            "rate-limit-error",
+            "repeated-529",
+            "errors-list",
+            "stderr-rejected",
+            "stderr-limiting",
+            "stdout-on-exit",
+        ],
+    )
+    async def test_a_run_ended_by_the_api_limit_is_rate_limited(self, run: CompletedRun) -> None:
+        with pytest.raises(RateLimitedError, match="rate-limited") as caught:
+            await outcome(run)
+
+        assert caught.value.dependency is Dependency.REVIEWER
+
+    @pytest.mark.parametrize(
+        "run",
+        [
+            completed(failed_envelope(api_error_status=500, result="API Error: 500")),
+            completed(failed_envelope(subtype="error_max_turns", errors=["max turns 60"])),
+            completed("", exit_code=1, stderr="API Error: 401 invalid x-api-key"),
+            completed("", exit_code=1, stderr="exceeded 4290 tokens"),
+        ],
+        ids=["server-error", "max-turns", "auth", "number-in-text"],
+    )
+    async def test_other_failures_are_plain_upstream_errors(self, run: CompletedRun) -> None:
+        with pytest.raises(UpstreamError) as caught:
+            await outcome(run)
+
+        assert type(caught.value) is UpstreamError
+
+    async def test_a_finding_about_rate_limits_in_a_good_review_is_not_a_failure(self) -> None:
+        about = {**FINDING_JSON, "title": "rate limit of 429 is not retried (rate_limit_error)"}
+        result = json.dumps({"findings": [about], "dimensions": ["correctness"]})
+
+        reviewed = await outcome(completed(envelope(result)))
+
+        assert reviewed.findings[0].title == about["title"]
+
+    async def test_a_reported_review_error_mentioning_rate_limits_is_not_classified(self) -> None:
+        result = envelope({"error": "the module under review has no rate limit"})
+
+        with pytest.raises(UpstreamError) as caught:
+            await outcome(completed(result))
+
+        assert type(caught.value) is UpstreamError

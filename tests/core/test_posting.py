@@ -22,7 +22,7 @@ from tests.fakes import (
     FakePullRequestReader,
     FakeReviewPublisher,
 )
-from tiered_review.core.decide import ReviewRun
+from tiered_review.core.decide import REVIEW_RATE_LIMITED, ReviewRun
 from tiered_review.core.errors import MalformedResponseError
 from tiered_review.core.incremental import PlanKind, ReviewPlan
 from tiered_review.core.models import (
@@ -310,6 +310,25 @@ async def test_without_a_review_the_pull_request_goes_to_a_human():
         "simple: needs a human review",
     )
     assert check.summary == "- review did not run"
+
+
+async def test_a_rate_limited_review_tells_humans_how_to_retry():
+    harness = Harness()
+    failed = completed_review().model_copy(
+        update={
+            "run": ReviewRun.FAILED,
+            "report": None,
+            "error": "reviewer: Anthropic API rate-limited or overloaded",
+            "rate_limited": True,
+        }
+    )
+
+    record = await harness.service.post(triaged(), failed)
+
+    assert record.outcome is not None
+    assert (record.outcome.conclusion, record.outcome.approve) == (CheckConclusion.NEUTRAL, False)
+    assert harness.checks.published[0][2].summary == f"- {REVIEW_RATE_LIMITED}"
+    assert f"**Simple** · {REVIEW_RATE_LIMITED}" in (record.walkthrough or "")
 
 
 PREVIOUS_HEAD = "c" * 40

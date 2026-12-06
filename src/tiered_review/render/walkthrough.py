@@ -66,14 +66,17 @@ def render_walkthrough(
     state: ReviewState,
     scope: str | None = None,
     carried_over: bool = False,
+    notice: str | None = None,
 ) -> str:
     """The full comment body, ending with the marker that lets the next run find it.
 
     `scope` says what this run reviewed and why; `carried_over` that it reused an approval.
+    `notice` explains a review that did not finish. It is this tool's own markdown, never
+    escaped, so a command in it stays a code span rather than a mention.
     """
     sections = (
         "### tiered-review",
-        _verdict_line(triage.tier, report, mode_label, carried_over=carried_over),
+        _verdict_line(triage.tier, report, mode_label, carried_over=carried_over, notice=notice),
         _scope_section(scope),
         _reasons_section(triage),
         _classifier_section(triage.verdict),
@@ -86,9 +89,16 @@ def render_walkthrough(
 
 
 def _verdict_line(
-    tier: Tier, report: ReviewReport | None, mode_label: str, *, carried_over: bool
+    tier: Tier,
+    report: ReviewReport | None,
+    mode_label: str,
+    *,
+    carried_over: bool,
+    notice: str | None,
 ) -> str:
     headline = f"**{tier.capitalize()}**"
+    if notice is not None:
+        return f"{headline} · {notice}"
     if carried_over:
         return f"{headline} · earlier approval carried over, the diff is unchanged"
     if report is None:

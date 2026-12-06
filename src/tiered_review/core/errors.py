@@ -26,6 +26,16 @@ class UpstreamTimeoutError(UpstreamError):
     """The dependency did not answer within its per-call timeout."""
 
 
+class RateLimitedError(UpstreamError):
+    """The dependency refused for now: a rate limit or overload that outlasted the retries."""
+
+    def __init__(
+        self, dependency: Dependency, message: str, *, retry_after: float | None = None
+    ) -> None:
+        super().__init__(dependency, message)
+        self.retry_after = retry_after
+
+
 class MalformedResponseError(UpstreamError):
     """The dependency answered, but the answer does not fit the expected shape."""
 

@@ -8,6 +8,7 @@ from tests.fakes import FakeReviewer, FakeSecretScanner
 from tiered_review.core.decide import ReviewRun
 from tiered_review.core.errors import (
     Dependency,
+    RateLimitedError,
     StaleCheckoutError,
     UpstreamError,
     UpstreamTimeoutError,
@@ -98,6 +99,7 @@ def checkout(*, scan: SecretScanResult = CLEAN, review_error: Exception | None =
 
 
 REVIEW_FAILED = UpstreamTimeoutError(Dependency.REVIEWER, "claude ran longer than 1800s")
+RATE_LIMITED = RateLimitedError(Dependency.REVIEWER, "Anthropic API rate-limited or overloaded")
 
 
 @pytest.mark.parametrize(
@@ -116,6 +118,19 @@ REVIEW_FAILED = UpstreamTimeoutError(Dependency.REVIEWER, "claude ran longer tha
                 head_sha=HEAD_SHA,
                 run=ReviewRun.FAILED,
                 error="reviewer: claude ran longer than 1800s",
+                removed_files=(".env",),
+                plan=FIRST_REVIEW,
+                patch_id=PATCH_ID,
+            ),
+        ),
+        (
+            triaged(),
+            checkout(review_error=RATE_LIMITED),
+            ReviewRecord(
+                head_sha=HEAD_SHA,
+                run=ReviewRun.FAILED,
+                error="reviewer: Anthropic API rate-limited or overloaded",
+                rate_limited=True,
                 removed_files=(".env",),
                 plan=FIRST_REVIEW,
                 patch_id=PATCH_ID,
@@ -146,7 +161,7 @@ REVIEW_FAILED = UpstreamTimeoutError(Dependency.REVIEWER, "claude ran longer tha
             ),
         ),
     ],
-    ids=["skipped", "leaks", "reviewer-failed", "completed", "carried-over"],
+    ids=["skipped", "leaks", "reviewer-failed", "rate-limited", "completed", "carried-over"],
 )
 async def test_records_the_outcome_of_the_run(
     record: TriageRecord, fakes: Checkout, expected: ReviewRecord
@@ -243,6 +258,7 @@ async def test_a_failed_scan_fails_the_job_instead_of_letting_the_review_run():
         (ReviewRun.FAILED, {}, "error is set exactly when the run is failed"),
         (ReviewRun.SKIPPED_SECRETS, {}, "leaks is set exactly when the run is skipped_secrets"),
         (ReviewRun.NOT_RUN, {"leaks": (LEAK,)}, "leaks is set exactly"),
+        (ReviewRun.NOT_RUN, {"rate_limited": True}, "only a failed run is rate-limited"),
         (ReviewRun.NOT_RUN, {"removed_files": (".env",)}, "no files are removed when"),
         (
             ReviewRun.SKIPPED_SECRETS,
