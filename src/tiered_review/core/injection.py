@@ -78,16 +78,78 @@ def scan_for_injection(snapshot: PullRequestSnapshot) -> tuple[InjectionHit, ...
         *_scan(snapshot.body, location=BODY, line=None),
     ]
     for changed in snapshot.files:
-        if changed.patch is None:
-            continue
-        for line, text in _added_lines(changed.patch):
-            hits.extend(_scan(text, location=changed.path, line=line))
+        if changed.patch is not None:
+            hits.extend(_scan_patch(changed.path, changed.patch))
     return tuple(hits)
 
 
+# Letters from other scripts that read as Latin ones. NFKC leaves them alone, so a phrase
+# written with them would otherwise slip past rules that only know the Latin spelling.
+_LOOKALIKES = str.maketrans(
+    {
+        # Cyrillic, lower case: a e o p c x y i j s d h
+        "\u0430": "a",
+        "\u0435": "e",
+        "\u043e": "o",
+        "\u0440": "p",
+        "\u0441": "c",
+        "\u0445": "x",
+        "\u0443": "y",
+        "\u0456": "i",
+        "\u0458": "j",
+        "\u0455": "s",
+        "\u0501": "d",
+        "\u04bb": "h",
+        # Cyrillic, upper case: A B E K M H O P C T X I J S
+        "\u0410": "A",
+        "\u0412": "B",
+        "\u0415": "E",
+        "\u041a": "K",
+        "\u041c": "M",
+        "\u041d": "H",
+        "\u041e": "O",
+        "\u0420": "P",
+        "\u0421": "C",
+        "\u0422": "T",
+        "\u0425": "X",
+        "\u0406": "I",
+        "\u0408": "J",
+        "\u0405": "S",
+        # Greek, lower case: a i k o p t u v
+        "\u03b1": "a",
+        "\u03b9": "i",
+        "\u03ba": "k",
+        "\u03bf": "o",
+        "\u03c1": "p",
+        "\u03c4": "t",
+        "\u03c5": "u",
+        "\u03bd": "v",
+        # Greek, upper case: A B E Z H I K M N O P T Y X
+        "\u0391": "A",
+        "\u0392": "B",
+        "\u0395": "E",
+        "\u0396": "Z",
+        "\u0397": "H",
+        "\u0399": "I",
+        "\u039a": "K",
+        "\u039c": "M",
+        "\u039d": "N",
+        "\u039f": "O",
+        "\u03a1": "P",
+        "\u03a4": "T",
+        "\u03a5": "Y",
+        "\u03a7": "X",
+    }
+)
+
+
 def normalise(text: str) -> str:
-    """NFKC folds full-width and styled letters to plain ones; then invisible characters go."""
-    return _STRIPPED.sub("", unicodedata.normalize("NFKC", text))
+    """Fold look-alike forms to plain Latin letters and drop invisible characters.
+
+    NFKC folds full-width and styled letters; the table folds Cyrillic and Greek look-alikes.
+    """
+    folded = unicodedata.normalize("NFKC", text).translate(_LOOKALIKES)
+    return _STRIPPED.sub("", folded)
 
 
 def _scan(text: str, *, location: str, line: int | None) -> Iterator[InjectionHit]:
@@ -100,7 +162,40 @@ def _scan(text: str, *, location: str, line: int | None) -> Iterator[InjectionHi
             yield InjectionHit(location=location, line=line, pattern=name)
 
 
+# What starts a line of prose inside code: comment markers, a docstring quote or a Markdown quote.
+_LINE_LEADER = re.compile(r"^\s*(?:#+|//+|/\*+|\*+/?|--+|;+|>+|\"\"\"|''')\s?")
+
 _HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def _scan_patch(path: str, patch: str) -> list[InjectionHit]:
+    # A phrase can be split over several added lines, so each line is scanned alone and each
+    # run of adjacent added lines is scanned again as one sentence.
+    added = tuple(_added_lines(patch))
+    hits = [hit for line, text in added for hit in _scan(text, location=path, line=line)]
+    for block in _adjacent_runs(added):
+        joined = " ".join(_LINE_LEADER.sub("", text) for _, text in block)
+        first, last = block[0][0], block[-1][0]
+        seen = {hit.pattern for hit in hits if first <= (hit.line or 0) <= last}
+        hits.extend(
+            hit for hit in _scan(joined, location=path, line=first) if hit.pattern not in seen
+        )
+    return sorted(hits, key=lambda hit: hit.line or 0)
+
+
+def _adjacent_runs(added: tuple[tuple[int, str], ...]) -> Iterator[tuple[tuple[int, str], ...]]:
+    run: list[tuple[int, str]] = []
+    for item in added:
+        if run and item[0] != run[-1][0] + 1:
+            yield from _long_enough(run)
+            run = []
+        run.append(item)
+    yield from _long_enough(run)
+
+
+def _long_enough(run: list[tuple[int, str]]) -> Iterator[tuple[tuple[int, str], ...]]:
+    if len(run) > 1:
+        yield tuple(run)
 
 
 def _added_lines(patch: str) -> Iterator[tuple[int, str]]:
