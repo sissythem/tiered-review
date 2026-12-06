@@ -1,0 +1,9 @@
+# tiered-review reviews its own pull requests. Read from the base branch, so a change here
+# takes effect once merged. See docs/configuration.md.
+version: 1
+# Posts the walkthrough, inline findings, tier labels and the check; never approves.
+mode: comment
+context: >-
+  tiered-review is a Python 3.14 GitHub Action and CLI that triages pull requests with a
+  calibrated classifier and reviews them with Claude Code. The core package is pure and
+  enforced by import-linter; adapters wrap GitHub, OpenRouter, Claude Code, gitleaks and git.
