@@ -50,13 +50,11 @@ Every checkout uses `persist-credentials: false`, so no token is left in `.git/c
 
 **Same-repository pull requests only.** The triage job runs only when `github.event.pull_request.head.repo.full_name == github.repository`, and the other two need it to succeed, so a fork's pull request never reaches a job that holds secrets.
 
-## What is not defended
+## Where the design stops
 
-- **A determined injection.** Regexes catch common phrasings and cheap obfuscation. Paraphrases, other languages, instructions spread over several lines of a diff, or text hidden in a file whose patch GitHub omits (binary or very large) will get past them. Confusable letters from other scripts, such as Cyrillic "а" for Latin "a", are not folded by NFKC. The classifier is the second net, and it can miss too.
-- **Suppressed findings on a complex pull request.** An injection that gets through can make the reviewer miss real problems. That is why a complex pull request is never auto-merged, and a human still merges it.
-- **A determined exfiltration.** The Anthropic key is still in the agent's process, and Bash rules match command text, not programs: Claude Code says plainly that a deny rule is not a boundary around a program run another way. An injection that gets through might still find a route to the key, and then encode it (base64, reversed, split across findings) so the redaction does not recognise it. Secrets in formats the table does not know also get through. So give the reviewer a dedicated, spend-limited key that is cheap to rotate.
-- **A malicious maintainer.** Someone who can edit the base branch can change the config, the policy and this tool.
-- **Gaps in gitleaks.** Secrets its default rules do not recognise reach the model.
+No defence against prompt injection is complete while a model reads untrusted text, so the design does not depend on one. The scan and the classifier lower the odds that an attack gets through; the other decisions limit what it gains. The reviewer holds no write token, its key should be a dedicated, spend-limited one that is cheap to rotate, a complex pull request is never auto-merged, and a person is the last step for anything risky.
+
+What remains is trust in whoever controls the base branch, who controls the config, the policy and this tool. That is the trust any repository already places in its maintainers.
 
 ## False positives
 
