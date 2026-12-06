@@ -12,7 +12,7 @@ from typing import Annotated, Literal, Self
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from tiered_review.adapters.retries import with_retries
+from tiered_review.adapters.retries import status_error, with_retries
 from tiered_review.core.errors import (
     Dependency,
     MalformedResponseError,
@@ -268,8 +268,7 @@ def _upstream_errors(path: str) -> Generator[None]:
     except httpx.TimeoutException as error:
         raise UpstreamTimeoutError(Dependency.CLASSIFIER, f"timed out on {path}") from error
     except httpx.HTTPStatusError as error:
-        status = error.response.status_code
-        raise UpstreamError(Dependency.CLASSIFIER, f"HTTP {status} on {path}") from error
+        raise status_error(Dependency.CLASSIFIER, error, path) from error
     except httpx.TransportError as error:
         name = type(error).__name__
         raise UpstreamError(Dependency.CLASSIFIER, f"{name} on {path}") from error

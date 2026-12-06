@@ -8,6 +8,7 @@ import pytest
 from tiered_review.adapters.systemone import SystemOneClassifier
 from tiered_review.core.errors import (
     MalformedResponseError,
+    RateLimitedError,
     UpstreamError,
     UpstreamTimeoutError,
 )
@@ -202,3 +203,16 @@ async def test_a_lasting_connection_failure_is_an_upstream_error(
 
     with pytest.raises(UpstreamError, match="ConnectError"):
         await classifier.classify(STATE)
+
+
+async def test_a_lasting_rate_limit_is_rate_limited_with_the_servers_wait(
+    script: Script, classifier: SystemOneClassifier
+):
+    # A zero Retry-After is still read, and keeps the test from sleeping.
+    script.outcomes = [httpx.Response(429, headers={"Retry-After": "0"})] * 4
+
+    with pytest.raises(RateLimitedError, match=f"HTTP 429 on {PATH}") as raised:
+        await classifier.classify(STATE)
+
+    assert len(script.requests) == 4
+    assert raised.value.retry_after == 0.0

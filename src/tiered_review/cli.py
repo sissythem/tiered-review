@@ -14,12 +14,14 @@ from pydantic import BaseModel, ValidationError
 from tiered_review.adapters.github.events import read_comment_event
 from tiered_review.benchmark.command import benchmark
 from tiered_review.core.commands import Action, CommentEvent
+from tiered_review.core.decide import REVIEW_RATE_LIMITED
 from tiered_review.core.errors import InvalidConfigError, TieredReviewError
 from tiered_review.core.models import Severity
 from tiered_review.core.policy import DEFAULT_RULES, PolicyRule
 from tiered_review.core.posting import PostRecord
 from tiered_review.core.repo_config import CONFIG_PATH, RepoConfig, parse_repo_config
 from tiered_review.core.reviewing import ReviewRecord
+from tiered_review.core.tier import ClassifierOutage
 from tiered_review.core.triage import TriageRecord
 from tiered_review.factories import (
     command_service,
@@ -112,9 +114,12 @@ def triage(
         raise typer.Exit(1) from error
     output.write_text(record.model_dump_json(indent=2) + "\n", encoding="utf-8")
     typer.echo(_summary_line(record))
+    note = _triage_note(record)
+    if note is not None:
+        typer.echo(note)
     if step_summary is not None:
         with step_summary.open("a", encoding="utf-8") as summary:
-            summary.write(_step_summary(record))
+            summary.write(_step_summary(record, note))
 
 
 def _triage(repository: str, number: int, *, own_check: str) -> TriageRecord:
@@ -150,7 +155,13 @@ def _summary_line(record: TriageRecord) -> str:
     return f"{record.snapshot.repository}#{record.snapshot.number} {outcome}{detail}"
 
 
-def _step_summary(record: TriageRecord) -> str:
+def _triage_note(record: TriageRecord) -> str | None:
+    if record.triage is None or ClassifierOutage.RATE_LIMITED not in record.triage.reasons:
+        return None
+    return f"note: {ClassifierOutage.RATE_LIMITED}, so the pull request takes the complex tier"
+
+
+def _step_summary(record: TriageRecord, note: str | None) -> str:
     # The title is left out: it is the author's text, and the summary renders as markdown.
     outcome, reasons = _outcome(record)
     lines = (
@@ -158,6 +169,7 @@ def _step_summary(record: TriageRecord) -> str:
         "",
         f"**{outcome}** at `{record.snapshot.head_sha[:7]}`",
         *(f"- {reason}" for reason in reasons),
+        *(() if note is None else ("", f"> {note}")),
     )
     return "\n".join(lines) + "\n\n"
 
@@ -188,6 +200,8 @@ def review(
     pull = f"{triaged.snapshot.repository}#{triaged.snapshot.number}"
     detail = f" ({record.error})" if record.error is not None else ""
     typer.echo(f"{pull} review {_review_outcome(record)}{detail}")
+    if record.rate_limited:
+        typer.echo(f"note: {REVIEW_RATE_LIMITED}")
     if step_summary is not None:
         with step_summary.open("a", encoding="utf-8") as summary:
             summary.write(_review_step_summary(pull, record))
@@ -233,6 +247,7 @@ def _review_step_summary(pull: str, record: ReviewRecord) -> str:
         f"### tiered-review review of {pull}",
         "",
         f"**{_review_outcome(record)}** at `{record.head_sha[:7]}`",
+        *(("", f"> {REVIEW_RATE_LIMITED}") if record.rate_limited else ()),
     )
     return "\n".join(lines) + "\n\n"
 

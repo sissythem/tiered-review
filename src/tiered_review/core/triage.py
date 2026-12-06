@@ -9,7 +9,7 @@ from typing import Annotated, Self
 
 from pydantic import Field, model_validator
 
-from tiered_review.core.errors import MalformedResponseError, UpstreamError
+from tiered_review.core.errors import MalformedResponseError, RateLimitedError, UpstreamError
 from tiered_review.core.gates import evaluate_gates
 from tiered_review.core.models import (
     ClassifierVerdict,
@@ -25,7 +25,7 @@ from tiered_review.core.protocols import (
 )
 from tiered_review.core.repo_config import CONFIG_PATH, RepoConfig, parse_repo_config
 from tiered_review.core.state import StateSettings, build_state
-from tiered_review.core.tier import TriageResult, decide_tier
+from tiered_review.core.tier import ClassifierOutage, TriageResult, decide_tier
 from tiered_review.render.marker import MARKER_PREFIX, ReviewState, find_state
 
 SKIP_LABEL = "tiered-review:skip"
@@ -100,13 +100,13 @@ class TriageService:
         if skipped is not None:
             return TriageRecord(snapshot=snapshot, config=config, skipped=skipped)
         verdict, classifier_error = await self._classify(snapshot, config)
-        result = self._decide(snapshot, config, verdict)
+        result = self._decide(snapshot, config, verdict, _outage(classifier_error))
         previous, author = await self._previous_state(snapshot)
         return TriageRecord(
             snapshot=snapshot,
             config=config,
             triage=result,
-            classifier_error=classifier_error,
+            classifier_error=None if classifier_error is None else str(classifier_error),
             previous_state=previous,
             previous_state_author=author,
         )
@@ -133,17 +133,21 @@ class TriageService:
 
     async def _classify(
         self, snapshot: PullRequestSnapshot, config: RepoConfig
-    ) -> tuple[ClassifierVerdict | None, str | None]:
+    ) -> tuple[ClassifierVerdict | None, UpstreamError | None]:
         state = build_state(snapshot, repository_context=config.context, settings=StateSettings())
         try:
             return await self._classifier.classify(state), None
         except UpstreamError as error:
             # A classifier outage must not fail the job. With no verdict, decide_tier sends the
             # pull request down the careful path, and the record keeps the reason.
-            return None, str(error)
+            return None, error
 
     def _decide(
-        self, snapshot: PullRequestSnapshot, config: RepoConfig, verdict: ClassifierVerdict | None
+        self,
+        snapshot: PullRequestSnapshot,
+        config: RepoConfig,
+        verdict: ClassifierVerdict | None,
+        outage: ClassifierOutage,
     ) -> TriageResult:
         policy = Policy.with_repository_rules(config.policy.rules)
         return decide_tier(
@@ -152,4 +156,11 @@ class TriageService:
             disqualifiers=policy.disqualifiers(snapshot.files),
             gate_blockers=evaluate_gates(snapshot, config.gates, own_check=self._own_check),
             settings=config.tier,
+            outage=outage,
         )
+
+
+def _outage(error: UpstreamError | None) -> ClassifierOutage:
+    if isinstance(error, RateLimitedError):
+        return ClassifierOutage.RATE_LIMITED
+    return ClassifierOutage.UNAVAILABLE

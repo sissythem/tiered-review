@@ -170,6 +170,22 @@ def test_a_credential_in_a_blocking_title_is_redacted():
     assert "Key [redacted] is hard-coded" in text
 
 
+def test_a_notice_replaces_the_verdict_unescaped_so_its_command_stays_code():
+    notice = "Anthropic API rate-limited; comment `@tiered-review review` to retry"
+    text = render_walkthrough(
+        triage=triage(Tier.COMPLEX, "touches CI config"),
+        report=None,
+        files=(changed_file(),),
+        repository=REPOSITORY,
+        mode_label="automerge",
+        state=review_state(tier=Tier.COMPLEX, reviewed=False),
+        notice=notice,
+    )
+
+    assert f"**Complex** · {notice}\n" in text
+    assert "triage only" not in text
+
+
 def test_a_carried_over_approval_says_so_and_shows_its_scope():
     result = triage()
     text = render_walkthrough(

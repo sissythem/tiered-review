@@ -33,6 +33,8 @@ The workflow mints a token for the current repository only, which lasts for the 
 
 Use a dedicated key for each, with a spend limit. The review agent can read its own key, so a key that is cheap to rotate limits the damage if one leaks (see [security](security.md)). Store them as `TIERED_REVIEW_OPENROUTER_API_KEY` and `TIERED_REVIEW_ANTHROPIC_API_KEY`.
 
+Leave headroom in both providers' rate limits for the reviews you expect at peak. A rate-limited classifier sends the pull request to the complex tier, and a rate-limited review leaves it to a human until someone comments `@tiered-review review` (see [rate limits](architecture.md#rate-limits)).
+
 ## 3. Add the workflow and the config
 
 Add `.github/workflows/tiered-review.yml`:

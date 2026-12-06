@@ -74,6 +74,10 @@ Each record validates its own invariants: a triage record is skipped or triaged,
 7. **Decide** (`core/decide.py`, `decide`). Blocking findings fail the check. A failed or skipped review, a likely or unchecked injection (`core/injection.py`, or the classifier's answer), an unresolved thread the gate counts or a mode below `approve` make it neutral. Otherwise it succeeds and approves; auto-merge needs the simple tier and `automerge` mode.
 8. **Publish** (`core/posting.py`, `adapters/github/writer.py`, `render/`). If the head has moved, nothing is written. Otherwise earlier approvals are dismissed and auto-merge withdrawn, then the walkthrough, the inline review and the check are written, and auto-merge is enabled when allowed. Shadow mode writes nothing and puts the would-be walkthrough in the step summary.
 
+## Rate limits
+
+The HTTP adapters retry a 429 up to four times, and a 503 like any other server error. Each wait is the longer of the jittered backoff and the server's `Retry-After` (seconds or an HTTP date), capped at 60 seconds; a `Retry-After` beyond the cap stops the retries at once rather than sleeping through the job. A 429 that outlasts the retries becomes `RateLimitedError`. For the classifier that means no verdict, so the pull request is complex with the reason "classifier rate-limited (OpenRouter)". Claude Code retries the Anthropic API itself, so a review that still ends on a 429 or 529 is not run again: it is recorded as failed, the check is neutral, and the walkthrough and check say to comment `@tiered-review review` to retry.
+
 ## A run
 
 ```mermaid

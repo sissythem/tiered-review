@@ -14,7 +14,7 @@ from typing import Annotated, Self
 from pydantic import Field, model_validator
 
 from tiered_review.core.decide import ReviewRun
-from tiered_review.core.errors import StaleCheckoutError, UpstreamError
+from tiered_review.core.errors import RateLimitedError, StaleCheckoutError, UpstreamError
 from tiered_review.core.incremental import PlanKind, ReviewPlan, plan_review
 from tiered_review.core.models import ReviewReport, ReviewRequest, Schema, SecretLeak
 from tiered_review.core.protocols import Reviewer, SecretScanner
@@ -35,6 +35,9 @@ class ReviewRecord(Schema):
     run: ReviewRun
     report: Annotated[ReviewReport | None, Field(description="Set only when completed")] = None
     error: Annotated[str | None, Field(min_length=1, description="Set only when failed")] = None
+    rate_limited: Annotated[
+        bool, Field(description="The failure was the API's rate limit or overload")
+    ] = False
     leaks: Annotated[
         tuple[SecretLeak, ...], Field(description="Set only when skipped for secrets")
     ] = ()
@@ -58,6 +61,8 @@ class ReviewRecord(Schema):
                 raise ValueError(f"{name} is set exactly when the run is {run}")
         if self.removed_files and self.run not in _RUNS_AFTER_REMOVAL:
             raise ValueError(f"no files are removed when the run is {self.run}")
+        if self.rate_limited and self.run is not ReviewRun.FAILED:
+            raise ValueError("only a failed run is rate-limited")
         planned = self.run in _PLANNED_RUNS
         if (self.plan is not None, self.patch_id is not None) != (planned, planned):
             raise ValueError("plan and patch_id are set exactly when the run is planned")
@@ -148,7 +153,14 @@ class ReviewService:
         except UpstreamError as error:
             # The one deliberate catch. A failed review is an outcome, not a broken job: the
             # record carries it, and the post step routes the pull request to a human.
-            return planned.record(ReviewRun.FAILED, error=str(error), removed=removed)
+            # Claude Code already retried the API, so rerunning the whole review here would
+            # only spend more on the same limit.
+            return planned.record(
+                ReviewRun.FAILED,
+                error=str(error),
+                rate_limited=isinstance(error, RateLimitedError),
+                removed=removed,
+            )
         return planned.record(ReviewRun.COMPLETED, report=report, removed=removed)
 
 
@@ -164,12 +176,14 @@ class _Planned(Schema):
         removed: tuple[str, ...] = (),
         report: ReviewReport | None = None,
         error: str | None = None,
+        rate_limited: bool = False,
     ) -> ReviewRecord:
         return ReviewRecord(
             head_sha=self.head_sha,
             run=run,
             report=report,
             error=error,
+            rate_limited=rate_limited,
             removed_files=removed,
             plan=self.plan,
             patch_id=self.patch_id,

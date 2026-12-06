@@ -11,7 +11,13 @@ from typing import Annotated, assert_never
 
 from pydantic import Field
 
-from tiered_review.core.decide import DecisionInput, Outcome, ReviewRun, decide
+from tiered_review.core.decide import (
+    REVIEW_RATE_LIMITED,
+    DecisionInput,
+    Outcome,
+    ReviewRun,
+    decide,
+)
 from tiered_review.core.errors import Dependency, MalformedResponseError
 from tiered_review.core.findings import FindingsValidation, validate_findings
 from tiered_review.core.gates import evaluate_gates
@@ -122,7 +128,7 @@ class PostService:
         report = review.report if review is not None else None
         validation = validate_findings(report.findings if report else (), snapshot.files)
         run = self._verified_run(triage, review)
-        outcome = decide(self._facts(triage, triage.triage, run.run, snapshot, validation))
+        outcome = decide(self._facts(triage, triage.triage, run, snapshot, validation))
         if run.unverified is not None:
             outcome = outcome.model_copy(update={"reasons": (run.unverified, *outcome.reasons)})
         walkthrough = _walkthrough(
@@ -178,7 +184,7 @@ class PostService:
         self,
         triage: TriageRecord,
         result: TriageResult,
-        run: ReviewRun,
+        run: _VerifiedRun,
         snapshot: PullRequestSnapshot,
         validation: FindingsValidation,
     ) -> DecisionInput:
@@ -187,7 +193,8 @@ class PostService:
         return DecisionInput(
             mode=triage.config.mode,
             tier=result.tier,
-            review_run=run,
+            review_run=run.run,
+            review_rate_limited=run.rate_limited(),
             findings=validation.kept,
             gate_blockers=blockers,
             injection_probability=self._injection_probability(snapshot, result),
@@ -274,6 +281,9 @@ class _VerifiedRun(Schema):
     review: ReviewRecord | None = None
     unverified: Annotated[str | None, Field(description="Why the run was demoted")] = None
 
+    def rate_limited(self) -> bool:
+        return self.run is ReviewRun.FAILED and self.review is not None and self.review.rate_limited
+
     def scope(self) -> str | None:
         """What this run covered and why, for humans."""
         plan = self.review.plan if self.review is not None else None
@@ -312,6 +322,7 @@ def _walkthrough(
         state=state,
         scope=run.scope(),
         carried_over=run.run is ReviewRun.CARRIED_OVER,
+        notice=REVIEW_RATE_LIMITED if run.rate_limited() else None,
     )
 
 
