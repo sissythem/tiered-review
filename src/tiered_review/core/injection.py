@@ -6,9 +6,12 @@ the reviewer's lack of a write token and the rule that a complex pull request is
 auto-merged limit what a miss costs.
 
 Only text that can steer a review of the head is scanned: the title, the body and the added
-lines of each patch. Paths are not exempt, not even tests or fixtures, because the pull request
-chooses its own paths. A test that quotes a full injection phrase therefore costs a human
-review, which is the right price for adding hostile text to a repository.
+lines of each patch. A changed file with no patch (binary, too large, renamed) cannot be
+scanned, so it counts as a hit and the pull request waits for a person.
+
+Paths are not exempt, not even tests or fixtures, because the pull request chooses its own
+paths. A test that quotes a full injection phrase therefore costs a human review, which is the
+right price for adding hostile text to a repository.
 """
 
 import re
@@ -18,10 +21,12 @@ from typing import Annotated
 
 from pydantic import Field
 
-from tiered_review.core.models import LineNumber, PullRequestSnapshot, Schema
+from tiered_review.core.models import FileStatus, LineNumber, PullRequestSnapshot, Schema
 
 TITLE = "title"
 BODY = "body"
+# The rule for a file whose text was never seen. Like every rule, it is named, never quoted.
+UNSCANNED_FILE = "unscanned_file"
 
 
 class InjectionHit(Schema):
@@ -81,6 +86,10 @@ def scan_for_injection(snapshot: PullRequestSnapshot) -> tuple[InjectionHit, ...
     for changed in snapshot.files:
         if changed.patch is not None:
             hits.extend(_scan_patch(changed.path, changed.patch))
+        elif changed.status is not FileStatus.REMOVED:
+            # A removed file adds nothing to read; any other file without a patch is text the
+            # scan never saw, and the reviewer may still open it from the checkout.
+            hits.append(InjectionHit(location=changed.path, line=None, pattern=UNSCANNED_FILE))
     return tuple(hits)
 
 

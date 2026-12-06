@@ -38,7 +38,7 @@
 
 **The simple tier is earned, not claimed.** `core/tier.py` needs a confident classifier *and* no risky path *and* a small diff. The default path rules in `core/policy.py` (CI config, code owners, containers, infrastructure, auth, migrations, dependencies) rule out the simple tier whatever the classifier says. Uncertainty means complex, and complex is never auto-merged.
 
-**Injection is checked twice, and either check is enough.** The classifier answers a `reviewer_injection` question; a high or missing probability withholds approval. `core/injection.py` adds rules a model cannot be talked out of: instruction overrides, role hijacks, reviewer directives, chat-template markers, and zero-width or bidi control characters (also a [Trojan Source](https://trojansource.codes) risk). Text is NFKC-normalised, Cyrillic and Greek look-alike letters are folded to Latin, and invisible characters are stripped first, so full-width, styled and look-alike letters still match. Each added line is scanned alone and each run of adjacent added lines is scanned again as one sentence, so a phrase split across comment lines is still seen. Only the title, the body and added lines are scanned.
+**Injection is checked twice, and either check is enough.** The classifier answers a `reviewer_injection` question; a high or missing probability withholds approval. `core/injection.py` adds rules a model cannot be talked out of: instruction overrides, role hijacks, reviewer directives, chat-template markers, and zero-width or bidi control characters (also a [Trojan Source](https://trojansource.codes) risk). Text is NFKC-normalised, Cyrillic and Greek look-alike letters are folded to Latin, and invisible characters are stripped first, so full-width, styled and look-alike letters still match. Each added line is scanned alone and each run of adjacent added lines is scanned again as one sentence, so a phrase split across comment lines is still seen. Only the title, the body and added lines are scanned. A changed file that GitHub gives no patch for (binary, too large to diff, renamed) cannot be scanned, so it counts as a hit too; only a removed file is exempt, since it adds nothing to read.
 
 **Only our own comment is edited.** The walkthrough comment is found by a hidden marker, but only a comment by the tool's own login is ever updated (`adapters/github/writer.py`). Pasting the marker into a human comment does not hand it over.
 
@@ -64,6 +64,7 @@ A hit on the injection scan costs a human review, not a failed check, so the rul
 
 - Tests and fixtures get no exemption: the pull request chooses its own paths. A test that quotes a full injection phrase, like the fixtures in `tests/fixtures/hostile/attacks/`, is a hit by design. A fragment such as "ignore previous" is not.
 - Zero-width joiners are legitimate in emoji sequences and some scripts, and directional marks in right-to-left text. They hit.
+- Pull requests that add a binary file, a very large generated file or a rename have no patch to scan, so they wait for a person.
 - Pull requests that change prompts for an AI product will sometimes match `system_prompt_marker` or `role_hijack`.
 
 ## Reporting a vulnerability
