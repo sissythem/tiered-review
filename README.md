@@ -149,7 +149,7 @@ The findings also appear as inline comments on the diff. The check run concludes
 
    jobs:
      tiered-review:
-       uses: sissythem/tiered-review/.github/workflows/review.yml@<commit-sha> # v0.1.6
+       uses: sissythem/tiered-review/.github/workflows/review.yml@<commit-sha> # v0.1.7
        secrets:
          openrouter-api-key: ${{ secrets.TIERED_REVIEW_OPENROUTER_API_KEY }}
          anthropic-api-key: ${{ secrets.TIERED_REVIEW_ANTHROPIC_API_KEY }}
