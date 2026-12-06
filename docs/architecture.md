@@ -53,6 +53,8 @@ Every job's `GITHUB_TOKEN` also has `packages: read`, only to pull the image whi
 
 Records move between jobs as artefacts: `tiered-review-triage` (`triage.json`) and `tiered-review-review` (`review.json`). Review runs only when triage did not skip. Post runs whenever triage succeeded, so a failed or skipped review still gets an outcome, but not when a newer push cancelled the run.
 
+A small Label job (`tiered-review label`) runs beside Review: it mints an App token with only `pull-requests: write` and sets the tier label right after triage, and post sets it again at the end, so the job may fail without failing the run.
+
 ## Records
 
 | Record | Module | Written by | Contents |

@@ -14,6 +14,7 @@ from tiered_review.core.commands import CommandService
 from tiered_review.core.errors import Dependency
 from tiered_review.core.models import Tier
 from tiered_review.core.posting import PostService
+from tiered_review.core.protocols import LabelEditor
 from tiered_review.core.repo_config import ReviewModels
 from tiered_review.core.reviewing import ReviewService
 from tiered_review.core.triage import TriageService
@@ -102,6 +103,17 @@ async def post_service(
             check_name=check_name,
             app_login=publisher.app_login,
         )
+
+
+@asynccontextmanager
+async def labeller(
+    github: GitHubSettings, publisher: PublisherSettings
+) -> AsyncGenerator[LabelEditor]:
+    """Yield a label editor whose HTTP client is closed when the block exits."""
+    async with GitHubWriter.connect(
+        github.token.get_secret_value(), author_login=publisher.app_login, api_url=github.api_url
+    ) as writer:
+        yield writer
 
 
 @asynccontextmanager

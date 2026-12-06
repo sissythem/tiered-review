@@ -16,7 +16,8 @@ from tiered_review.benchmark.command import benchmark
 from tiered_review.core.commands import Action, CommentEvent
 from tiered_review.core.decide import REVIEW_RATE_LIMITED
 from tiered_review.core.errors import InvalidConfigError, TieredReviewError
-from tiered_review.core.models import Severity
+from tiered_review.core.labels import TIER_LABELS, label_triaged
+from tiered_review.core.models import Severity, Tier
 from tiered_review.core.policy import DEFAULT_RULES, PolicyRule
 from tiered_review.core.posting import PostRecord
 from tiered_review.core.repo_config import CONFIG_PATH, RepoConfig, parse_repo_config
@@ -25,6 +26,7 @@ from tiered_review.core.tier import ClassifierOutage
 from tiered_review.core.triage import TriageRecord
 from tiered_review.factories import (
     command_service,
+    labeller,
     post_service,
     review_service,
     triage_service,
@@ -328,6 +330,36 @@ def _post_step_summary(pull: str, record: PostRecord) -> str:
     if record.outcome is not None and not record.outcome.publish and record.walkthrough:
         lines += ["", "#### Would-be walkthrough", "", record.walkthrough]
     return "\n".join(lines) + "\n\n"
+
+
+@app.command()
+def label(
+    triage_file: Annotated[Path, typer.Option("--triage", help="The triage record.")],
+) -> None:
+    """Label the pull request with its tier. A skip and shadow mode write nothing."""
+    triaged = _load_triage(triage_file)
+    try:
+        tier = _label(triaged)
+    except TieredReviewError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(1) from error
+    pull = f"{triaged.snapshot.repository}#{triaged.snapshot.number}"
+    typer.echo(f"{pull} {'nothing labelled' if tier is None else f'labelled {TIER_LABELS[tier]}'}")
+
+
+def _label(triaged: TriageRecord) -> Tier | None:
+    configure_logging(load_settings(LoggingSettings).format)
+    github = load_settings(GitHubSettings)
+    publisher = load_settings(PublisherSettings)
+    with run_context(triaged.snapshot.repository, triaged.snapshot.number):
+        return asyncio.run(_run_label(github, publisher, triaged))
+
+
+async def _run_label(
+    github: GitHubSettings, publisher: PublisherSettings, triaged: TriageRecord
+) -> Tier | None:
+    async with labeller(github, publisher) as labels:
+        return await label_triaged(labels, triaged)
 
 
 @app.command()
