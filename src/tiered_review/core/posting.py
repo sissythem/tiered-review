@@ -148,7 +148,9 @@ class PostService:
         )
         if not outcome.publish:
             return record
-        url, merge = await self._publish(snapshot, triage.triage, outcome, walkthrough, validation)
+        url, merge = await self._publish(
+            snapshot, triage.triage, outcome, walkthrough, validation, mode=triage.config.mode
+        )
         return record.model_copy(update={"comment_url": url, "merge": merge})
 
     def _verified_run(self, triage: TriageRecord, review: ReviewRecord | None) -> _VerifiedRun:
@@ -216,13 +218,17 @@ class PostService:
         outcome: Outcome,
         walkthrough: str,
         validation: FindingsValidation,
+        *,
+        mode: Mode,
     ) -> tuple[str, str | None]:
         """Return the walkthrough's URL and what happened about merging."""
         repository, number, head_sha = snapshot.repository, snapshot.number, snapshot.head_sha
         # Withdraw first, so an earlier approval or queued merge never outlives this review.
         await self._approvals.dismiss_own_approvals(repository, number, message=DISMISS_MESSAGE)
-        # Disabling answers DISABLED, or NOT_ALLOWED where auto-merge is off: nothing is queued.
-        await self._automerge.set_automerge(repository, number, enabled=False)
+        # Only automerge mode can have queued a merge, and only its token may touch one: the
+        # workflow grants `contents: write` in that mode alone, so elsewhere GitHub refuses.
+        if mode.allows(Mode.AUTOMERGE):
+            await self._automerge.set_automerge(repository, number, enabled=False)
         url = await self._comments.upsert_comment(
             repository, number, marker=MARKER_PREFIX, body=walkthrough
         )

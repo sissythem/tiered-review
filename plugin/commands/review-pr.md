@@ -35,7 +35,7 @@ Launch every chosen reviewer in ONE message with one Agent call each, using the 
 - **coherence on the simple tier**: "Light mode: check only whether the change adds a second way of doing something the codebase already does. Report nothing else."
 
 ## 6. Check and merge the results
-Each reviewer must return a JSON array. Parse every reply. If a reviewer failed, returned something that is not a JSON array, or returned an element that breaks the schema below, do NOT treat it as an empty result: output `{"error": "<dimension> reviewer: <what was wrong>"}` and stop.
+Each reviewer must return a JSON array. Parse every reply. A reply may wrap its array in a sentence or a code fence: ignore that text and use the last JSON array in the reply. If a reviewer failed, its reply holds no JSON array, or an element breaks the schema below, do NOT treat it as an empty result: output `{"error": "<dimension> reviewer: <what was wrong>"}` and stop.
 
 A finding has exactly these fields:
 - `dimension`: the dimension that ran it;
