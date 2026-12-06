@@ -18,7 +18,7 @@ on:
         # Kept at the version in pyproject.toml; a release bump must update it too. A tag, not a
         # digest, because the digest exists only once the release is built. The caller can pin
         # one, and the jobs below take the image from here.
-        default: ghcr.io/sissythem/tiered-review:0.1.1
+        default: ghcr.io/sissythem/tiered-review:0.1.2
     secrets:
       openrouter-api-key:
         description: Key for the triage classifier on OpenRouter.
