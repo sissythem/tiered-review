@@ -424,3 +424,20 @@ async def test_modes_that_never_merge_leave_auto_merge_alone(mode: Mode):
     await harness.service.post(triaged(mode), reviewed())
 
     assert not any(entry.startswith("automerge") for entry in harness.journal)
+
+
+async def test_a_failed_review_says_why_instead_of_looking_like_triage_only():
+    harness = Harness()
+    failed = completed_review().model_copy(
+        update={
+            "run": ReviewRun.FAILED,
+            "report": None,
+            "error": "reviewer: claude exited with 1: error_max_turns: out of turns",
+        }
+    )
+
+    record = await harness.service.post(triaged(Mode.COMMENT), failed)
+
+    walkthrough = record.walkthrough or ""
+    assert "**Simple** · review failed: reviewer: claude exited with 1" in walkthrough
+    assert "triage only" not in walkthrough

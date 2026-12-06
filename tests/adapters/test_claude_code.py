@@ -251,6 +251,13 @@ class TestRunFailures:
 
         assert len(str(caught.value)) < 600
 
+    async def test_a_non_zero_exit_reports_the_error_claude_printed_on_stdout(self) -> None:
+        # Claude Code prints its own failures as the JSON result, leaving stderr empty.
+        stdout = envelope("Reached the maximum number of turns", is_error=True)
+
+        with pytest.raises(UpstreamError, match=r"exited with 1: error_max_turns: Reached the max"):
+            await outcome(completed(stdout, exit_code=1, stderr=""))
+
     async def test_an_error_envelope_raises(self) -> None:
         with pytest.raises(UpstreamError, match="error_max_turns") as caught:
             await outcome(completed(envelope("", is_error=True)))

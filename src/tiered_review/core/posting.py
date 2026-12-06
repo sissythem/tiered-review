@@ -48,7 +48,7 @@ from tiered_review.core.reviewing import ReviewRecord
 from tiered_review.core.tier import TriageResult
 from tiered_review.core.triage import TriageRecord
 from tiered_review.render.marker import MARKER_PREFIX, ReviewState
-from tiered_review.render.walkthrough import render_walkthrough
+from tiered_review.render.walkthrough import escape_markdown, render_walkthrough
 
 NOT_ALLOWED_NOTE = "auto-merge is disabled in the repository settings"
 UNVERIFIED_APPROVAL = "previous approval could not be verified"
@@ -275,6 +275,9 @@ def _is_stale(head_sha: str, triage: TriageRecord, review: ReviewRecord | None) 
     )
 
 
+_NOTICE_LIMIT = 300
+
+
 class _VerifiedRun(Schema):
     run: ReviewRun
     review: ReviewRecord | None = None
@@ -282,6 +285,17 @@ class _VerifiedRun(Schema):
 
     def rate_limited(self) -> bool:
         return self.run is ReviewRun.FAILED and self.review is not None and self.review.rate_limited
+
+    def notice(self) -> str | None:
+        """Replaces the verdict line when the review did not produce a verdict."""
+        if self.rate_limited():
+            return REVIEW_RATE_LIMITED
+        if self.run is ReviewRun.FAILED and self.review is not None and self.review.error:
+            # The error comes from a tool that read the pull request: escape and cap it.
+            return f"review failed: {escape_markdown(self.review.error[:_NOTICE_LIMIT])}"
+        if self.run is ReviewRun.SKIPPED_SECRETS:
+            return "review skipped: the new commits contain what look like secrets"
+        return None
 
     def scope(self) -> str | None:
         """What this run covered and why, for humans."""
@@ -321,7 +335,7 @@ def _walkthrough(
         state=state,
         scope=run.scope(),
         carried_over=run.run is ReviewRun.CARRIED_OVER,
-        notice=REVIEW_RATE_LIMITED if run.rate_limited() else None,
+        notice=run.notice(),
     )
 
 

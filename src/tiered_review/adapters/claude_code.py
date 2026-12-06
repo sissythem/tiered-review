@@ -25,6 +25,7 @@ from tiered_review.core.models import (
     ReviewRequest,
     Tier,
 )
+from tiered_review.core.redaction import redact_secrets
 
 # The agent reads the checkout, the git history and the two variables holding the pull
 # request's text, nothing more. `Read` rules also govern Grep and Glob, whose own path rules
@@ -225,8 +226,7 @@ class ClaudeCodeReviewer:
 
 def _envelope(run: CompletedRun) -> _Envelope:
     if run.exit_code != 0:
-        tail = run.stderr.strip()[-_STDERR_TAIL:] or "no stderr"
-        message = f"claude exited with {run.exit_code}: {tail}"
+        message = f"claude exited with {run.exit_code}: {_failure_detail(run)}"
         # A failure inside the run is printed as the result on stdout, not on stderr.
         if _RATE_LIMITED.search(run.stderr) or _RATE_LIMITED.search(run.stdout):
             raise RateLimitedError(Dependency.REVIEWER, f"{_RATE_LIMITED_PREFIX}; {message}")
@@ -243,6 +243,19 @@ def _envelope(run: CompletedRun) -> _Envelope:
             raise RateLimitedError(Dependency.REVIEWER, f"{_RATE_LIMITED_PREFIX}; {message}")
         raise UpstreamError(Dependency.REVIEWER, message)
     return envelope
+
+
+def _failure_detail(run: CompletedRun) -> str:
+    """Why a run exited non-zero. Claude Code prints its own errors as the JSON result on stdout,
+    so stderr alone is often empty."""
+    stderr = run.stderr.strip()
+    try:
+        envelope = _Envelope.model_validate_json(run.stdout)
+    except ValidationError:
+        return stderr[-_STDERR_TAIL:] or "no output"
+    reason = "; ".join(envelope.errors) or envelope.result or stderr or "no details"
+    detail = f"{envelope.subtype}: {reason}" if envelope.subtype else reason
+    return redact_secrets(detail)[0][:_STDERR_TAIL]
 
 
 def _is_rate_limited(envelope: _Envelope) -> bool:
