@@ -73,3 +73,5 @@ end to end, not evidence: with six simple labels, one mistake moves the false-si
 A decision on auto-merge needs hundreds of labelled pull requests from your own repositories,
 drawn the way your real traffic is, with your own `.github/tiered-review.yml` in place. Re-run it
 whenever you change the threshold, the policy rules or the classifier model.
+
+Back to the [README](../README.md).
