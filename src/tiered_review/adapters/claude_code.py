@@ -29,6 +29,9 @@ from tiered_review.core.models import (
 # The agent reads the checkout, the git history and the two variables holding the pull
 # request's text, nothing more. `Read` rules also govern Grep and Glob, whose own path rules
 # Claude Code does not match. The plugin's rubrics are reached through `--add-dir`.
+# The built-in tools that exist in the session; ALLOWED_TOOLS narrows what they may do.
+BUILTIN_TOOLS = "Read,Grep,Glob,Bash,Agent"
+
 ALLOWED_TOOLS = (
     "Read(./**)",
     "Bash(git diff *)",
@@ -106,9 +109,13 @@ def build_argv(
         *DISALLOWED_TOOLS,
         "--output-format",
         "json",
-        # Bare mode skips hooks, settings, MCP servers and CLAUDE.md from the checkout,
-        # which belongs to the pull request's author.
-        "--bare",
+        # Restricted mode ignores the checkout's settings and confines the file tools to the
+        # working directories; the checkout belongs to the pull request's author. Bare mode
+        # would also skip hooks, but it offers only Bash, Edit and Read, so no subagents.
+        "--restricted",
+        "--strict-mcp-config",
+        "--tools",
+        BUILTIN_TOOLS,
         "--no-session-persistence",
         "--plugin-dir",
         str(plugin_dir),

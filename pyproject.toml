@@ -1,6 +1,6 @@
 [project]
 name = "tiered-review"
-version = "0.1.2"
+version = "0.1.3"
 description = "Tiered AI pull-request reviews for GitHub"
 readme = "README.md"
 license = "MIT"
