@@ -23,6 +23,7 @@ from tiered_review.core.models import (
     Probability,
     PullRequestSnapshot,
     Schema,
+    Tier,
 )
 from tiered_review.core.protocols import (
     ApprovalDismisser,
@@ -30,6 +31,7 @@ from tiered_review.core.protocols import (
     AutoMergeResult,
     CheckPublisher,
     CommentPublisher,
+    LabelEditor,
     Merger,
     PullRequestReader,
     ReviewPublisher,
@@ -45,6 +47,10 @@ NOT_ALLOWED_NOTE = "auto-merge is disabled in the repository settings"
 UNVERIFIED_APPROVAL = "previous approval could not be verified"
 UNVERIFIED_REVIEW = "previous review could not be verified"
 DISMISS_MESSAGE = "A new tiered-review run supersedes this approval."
+
+# The bot's own record of the tier. These must differ from FORCE_COMPLEX_LABEL, the human
+# override: were the bot to add that one, the next run would read it as a human forcing complex.
+TIER_LABELS = {Tier.SIMPLE: "tier:simple", Tier.COMPLEX: "tier:complex"}
 
 _CHECK_TITLES = {
     CheckConclusion.SUCCESS: "nothing blocks approval",
@@ -83,6 +89,7 @@ class PostService:
         approvals: ApprovalDismisser,
         automerge: AutoMerger,
         merger: Merger,
+        labels: LabelEditor,
         *,
         check_name: str,
         app_login: str,
@@ -95,6 +102,7 @@ class PostService:
         self._approvals = approvals
         self._automerge = automerge
         self._merger = merger
+        self._labels = labels
         self._check_name = check_name
         self._app_login = app_login.casefold()
 
@@ -211,6 +219,7 @@ class PostService:
         url = await self._comments.upsert_comment(
             repository, number, marker=MARKER_PREFIX, body=walkthrough
         )
+        await self._label_tier(repository, number, result.tier)
         # Publishing implies a mode past shadow, and every such mode allows inline comments.
         await self._reviews.publish_review(
             repository,
@@ -225,6 +234,13 @@ class PostService:
         )
         merge = await self._merge(snapshot) if outcome.enable_automerge else None
         return url, merge
+
+    async def _label_tier(self, repository: str, number: int, tier: Tier) -> None:
+        # Both are set on every run, so a push that changes the tier also changes the label.
+        await self._labels.add_label(repository, number, label=TIER_LABELS[tier])
+        for other, label in TIER_LABELS.items():
+            if other is not tier:
+                await self._labels.remove_label(repository, number, label=label)
 
     async def _merge(self, snapshot: PullRequestSnapshot) -> str:
         repository, number = snapshot.repository, snapshot.number

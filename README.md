@@ -109,6 +109,8 @@ The mode in `.github/tiered-review.yml` controls how far the bot may act, so you
 | `approve` | yes | yes | no |
 | `automerge` | yes | yes | yes |
 
+From `comment` up, the bot also labels each pull request `tier:simple` or `tier:complex`.
+
 Maintainers can also steer it from a pull request comment: `@tiered-review review`, `full review`, `pause`, `resume` or `help`.
 
 ## What a run looks like

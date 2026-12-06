@@ -12,6 +12,7 @@ from tests.fakes import (
     FakeAutoMerger,
     FakeCheckPublisher,
     FakeCommentPublisher,
+    FakeLabelEditor,
     FakeMerger,
     FakePullRequestReader,
     FakeReviewPublisher,
@@ -56,6 +57,7 @@ def serve_post(
             FakeApprovalDismisser(),
             FakeAutoMerger(),
             FakeMerger(),
+            FakeLabelEditor(),
             check_name=check_name,
             app_login=publisher.app_login,
         )
