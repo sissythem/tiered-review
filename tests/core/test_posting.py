@@ -17,6 +17,7 @@ from tests.fakes import (
     FakeAutoMerger,
     FakeCheckPublisher,
     FakeCommentPublisher,
+    FakeLabelEditor,
     FakeMerger,
     FakePullRequestReader,
     FakeReviewPublisher,
@@ -48,12 +49,17 @@ from tiered_review.render.marker import find_state
 CHECK = "tiered-review"
 APP = "my-app[bot]"
 WITHDRAW = ["dismiss", "automerge off", "comment"]
+LABEL_SIMPLE = ["label add tier:simple", "label remove tier:complex"]
+LABEL_COMPLEX = ["label add tier:complex", "label remove tier:simple"]
 
 
 @dataclass
 class Harness:
+    """Every fake shares one journal, so a test that expects no writes also sees no labels."""
+
     current: PullRequestSnapshot = field(default_factory=snapshot)
     automerge_result: AutoMergeResult = AutoMergeResult.ENABLED
+    labels: set[str] = field(default_factory=set[str])
     journal: list[str] = field(default_factory=list[str])
 
     def __post_init__(self) -> None:
@@ -62,6 +68,9 @@ class Harness:
         self.reviews = FakeReviewPublisher(journal=self.journal)
         self.automerge = FakeAutoMerger(result=self.automerge_result, journal=self.journal)
         self.merger = FakeMerger(journal=self.journal)
+        self.label_editor = FakeLabelEditor(
+            labels={(REPOSITORY, 7): set(self.labels)}, journal=self.journal
+        )
         self.service = PostService(
             FakePullRequestReader.serving(self.current),
             self.comments,
@@ -70,6 +79,7 @@ class Harness:
             FakeApprovalDismisser(journal=self.journal),
             self.automerge,
             self.merger,
+            self.label_editor,
             check_name=CHECK,
             app_login=APP,
         )
@@ -149,19 +159,37 @@ async def test_shadow_mode_writes_nothing_but_returns_the_walkthrough():
             Mode.COMMENT,
             Tier.SIMPLE,
             (finding(severity=Severity.BLOCKING),),
-            [*WITHDRAW, "review", "check failure"],
+            [*WITHDRAW, *LABEL_SIMPLE, "review", "check failure"],
             None,
         ),
-        (Mode.COMMENT, Tier.SIMPLE, (finding(),), [*WITHDRAW, "review", "check neutral"], None),
-        (Mode.APPROVE, Tier.SIMPLE, (), [*WITHDRAW, "approve", "check success"], None),
+        (
+            Mode.COMMENT,
+            Tier.SIMPLE,
+            (finding(),),
+            [*WITHDRAW, *LABEL_SIMPLE, "review", "check neutral"],
+            None,
+        ),
+        (
+            Mode.APPROVE,
+            Tier.SIMPLE,
+            (),
+            [*WITHDRAW, *LABEL_SIMPLE, "approve", "check success"],
+            None,
+        ),
         (
             Mode.AUTOMERGE,
             Tier.SIMPLE,
             (),
-            [*WITHDRAW, "approve", "check success", "automerge on"],
+            [*WITHDRAW, *LABEL_SIMPLE, "approve", "check success", "automerge on"],
             "auto-merge enabled",
         ),
-        (Mode.AUTOMERGE, Tier.COMPLEX, (), [*WITHDRAW, "approve", "check success"], None),
+        (
+            Mode.AUTOMERGE,
+            Tier.COMPLEX,
+            (),
+            [*WITHDRAW, *LABEL_COMPLEX, "approve", "check success"],
+            None,
+        ),
     ],
     ids=["comment blocking", "comment suggestion", "approve clean", "automerge simple", "complex"],
 )
@@ -178,6 +206,37 @@ async def test_publishing_withdraws_first_then_comments_reviews_checks_and_merge
     assert harness.comments.comments[(REPOSITORY, 7, "<!-- tiered-review:state ")] == (
         record.walkthrough
     )
+
+
+@pytest.mark.parametrize(
+    ("tier", "before", "after", "writes"),
+    [
+        (Tier.SIMPLE, {"tier:complex", "bug"}, {"tier:simple", "bug"}, LABEL_SIMPLE),
+        (Tier.COMPLEX, {"tier:simple", "bug"}, {"tier:complex", "bug"}, LABEL_COMPLEX),
+    ],
+    ids=["simple", "complex"],
+)
+async def test_publishing_labels_the_tier_right_after_the_walkthrough(
+    tier: Tier, before: set[str], after: set[str], writes: list[str]
+):
+    harness = Harness(labels=before)
+
+    await harness.service.post(triaged(Mode.COMMENT, tier=tier), reviewed())
+
+    assert harness.journal[2:5] == ["comment", *writes]
+    assert harness.label_editor.labels == {(REPOSITORY, 7): after}
+
+
+async def test_a_skipped_pull_request_keeps_its_tier_label():
+    harness = Harness(labels={"tier:simple"})
+    skipped = TriageRecord(
+        snapshot=snapshot(), config=RepoConfig(mode=Mode.COMMENT), skipped=SkipReason.BOT_AUTHOR
+    )
+
+    await harness.service.post(skipped, None)
+
+    assert harness.label_editor.labels == {(REPOSITORY, 7): {"tier:simple"}}
+    assert not [write for write in harness.journal if write.startswith("label")]
 
 
 async def test_an_already_mergeable_pull_request_is_merged_pinned_to_the_head():
@@ -225,7 +284,7 @@ async def test_a_suspected_injection_blocks_approval(
     assert record.outcome is not None
     assert not record.outcome.approve
     assert record.outcome.reasons[0].startswith(reason)
-    assert harness.journal == [*WITHDRAW, "check neutral"]
+    assert harness.journal == [*WITHDRAW, *LABEL_SIMPLE, "check neutral"]
 
 
 async def test_findings_outside_the_diff_are_dropped_and_counted():

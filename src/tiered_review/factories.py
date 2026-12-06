@@ -88,9 +88,11 @@ async def post_service(
             token, author_login=publisher.app_login, api_url=github.api_url
         ) as writer,
     ):
-        # One writer serves every write protocol: comment, check, review, approvals and merging.
+        # One writer serves every write protocol: comment, check, review, approvals, merging
+        # and labels.
         yield PostService(
             reader,
+            writer,
             writer,
             writer,
             writer,

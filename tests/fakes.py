@@ -302,14 +302,15 @@ class FakeLabelEditor:
     """Keeps a set of labels per pull request; removing an absent label changes nothing."""
 
     labels: dict[tuple[str, int], set[str]] = field(default_factory=dict[tuple[str, int], set[str]])
+    # Share one journal between fakes to see the order of writes across them.
     journal: list[str] = field(default_factory=list[str])
 
     async def add_label(self, repository: str, number: int, *, label: str) -> None:
-        self.journal.append(f"add {label}")
+        self.journal.append(f"label add {label}")
         self.labels.setdefault((repository, number), set()).add(label)
 
     async def remove_label(self, repository: str, number: int, *, label: str) -> None:
-        self.journal.append(f"remove {label}")
+        self.journal.append(f"label remove {label}")
         self.labels.setdefault((repository, number), set()).discard(label)
 
 
