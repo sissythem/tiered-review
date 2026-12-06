@@ -35,6 +35,12 @@ on:
 
 permissions: {}
 
+# Steps in a `container:` job default to `sh`, which lacks the arrays and `[[ ]]` the steps
+# use; the image ships bash.
+defaults:
+  run:
+    shell: bash
+
 # A new push or command supersedes the run before it, so only the newest run can post. Any
 # other comment gets a group of its own, so chatter on the pull request cancels nothing.
 concurrency:
