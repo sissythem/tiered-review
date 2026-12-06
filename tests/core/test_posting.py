@@ -48,7 +48,9 @@ from tiered_review.render.marker import find_state
 
 CHECK = "tiered-review"
 APP = "my-app[bot]"
-WITHDRAW = ["dismiss", "automerge off", "comment"]
+# Only automerge mode can have queued a merge, so only it withdraws one.
+WITHDRAW = ["dismiss", "comment"]
+WITHDRAW_MERGING = ["dismiss", "automerge off", "comment"]
 LABEL_SIMPLE = ["label add tier:simple", "label remove tier:complex"]
 LABEL_COMPLEX = ["label add tier:complex", "label remove tier:simple"]
 
@@ -180,14 +182,14 @@ async def test_shadow_mode_writes_nothing_but_returns_the_walkthrough():
             Mode.AUTOMERGE,
             Tier.SIMPLE,
             (),
-            [*WITHDRAW, *LABEL_SIMPLE, "approve", "check success", "automerge on"],
+            [*WITHDRAW_MERGING, *LABEL_SIMPLE, "approve", "check success", "automerge on"],
             "auto-merge enabled",
         ),
         (
             Mode.AUTOMERGE,
             Tier.COMPLEX,
             (),
-            [*WITHDRAW, *LABEL_COMPLEX, "approve", "check success"],
+            [*WITHDRAW_MERGING, *LABEL_COMPLEX, "approve", "check success"],
             None,
         ),
     ],
@@ -223,7 +225,7 @@ async def test_publishing_labels_the_tier_right_after_the_walkthrough(
 
     await harness.service.post(triaged(Mode.COMMENT, tier=tier), reviewed())
 
-    assert harness.journal[2:5] == ["comment", *writes]
+    assert harness.journal[1:4] == ["comment", *writes]
     assert harness.label_editor.labels == {(REPOSITORY, 7): after}
 
 
@@ -284,7 +286,7 @@ async def test_a_suspected_injection_blocks_approval(
     assert record.outcome is not None
     assert not record.outcome.approve
     assert record.outcome.reasons[0].startswith(reason)
-    assert harness.journal == [*WITHDRAW, *LABEL_SIMPLE, "check neutral"]
+    assert harness.journal == [*WITHDRAW_MERGING, *LABEL_SIMPLE, "check neutral"]
 
 
 async def test_findings_outside_the_diff_are_dropped_and_counted():
@@ -412,3 +414,13 @@ async def test_a_genuine_incremental_review_is_decided_on_its_findings():
     assert record.outcome.approve
     assert record.walkthrough is not None
     assert "Incremental review: new commits since ccccccc" in record.walkthrough
+
+
+@pytest.mark.parametrize("mode", [Mode.COMMENT, Mode.APPROVE])
+async def test_modes_that_never_merge_leave_auto_merge_alone(mode: Mode):
+    # Their token holds `contents: read`, so GitHub refuses any auto-merge call.
+    harness = Harness()
+
+    await harness.service.post(triaged(mode), reviewed())
+
+    assert not any(entry.startswith("automerge") for entry in harness.journal)
