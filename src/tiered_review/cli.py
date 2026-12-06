@@ -224,6 +224,9 @@ def _load_record[R: BaseModel](file: Path, model: type[R], noun: str) -> R:
 
 
 def _review(triaged: TriageRecord, workdir: Path, *, full_review: bool) -> ReviewRecord:
+    # Tools run with the checkout as their working directory, so a relative path would be
+    # joined onto itself.
+    workdir = workdir.resolve()
     configure_logging(load_settings(LoggingSettings).format)
     settings = load_settings(ReviewerSettings)
     service = review_service(settings, triaged.config.models, workdir=workdir)

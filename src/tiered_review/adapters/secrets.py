@@ -57,7 +57,7 @@ def build_argv(
             raise ValueError(f"not a commit sha: {sha!r}")
     # Pointing gitleaks at .git rather than the working tree stops it reading the
     # .gitleaksignore that the pull request controls.
-    git_dir = str(workdir / ".git")
+    git_dir = str(workdir.resolve() / ".git")
     return (
         gitleaks_bin,
         "git",

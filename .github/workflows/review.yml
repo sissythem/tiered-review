@@ -18,7 +18,7 @@ on:
         # Kept at the version in pyproject.toml; a release bump must update it too. A tag, not a
         # digest, because the digest exists only once the release is built. The caller can pin
         # one, and the jobs below take the image from here.
-        default: ghcr.io/sissythem/tiered-review:0.1.1
+        default: ghcr.io/sissythem/tiered-review:0.1.2
     secrets:
       openrouter-api-key:
         description: Key for the triage classifier on OpenRouter.
@@ -34,6 +34,12 @@ on:
         required: true
 
 permissions: {}
+
+# Steps in a `container:` job default to `sh`, which lacks the arrays and `[[ ]]` the steps
+# use; the image ships bash.
+defaults:
+  run:
+    shell: bash
 
 # A new push or command supersedes the run before it, so only the newest run can post. Any
 # other comment gets a group of its own, so chatter on the pull request cancels nothing.
@@ -137,7 +143,9 @@ jobs:
   triage:
     name: Triage
     needs: resolve
-    if: needs.resolve.outputs.same-repository == 'true'
+    # `!cancelled()` stops the skipped command job, on a pull_request event, from cascading:
+    # without a status function GitHub skips every job downstream of a skipped one.
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.same-repository == 'true' }}
     runs-on: ubuntu-latest
     container:
       image: ${{ inputs.image }} # zizmor: ignore[unpinned-images]
@@ -187,7 +195,7 @@ jobs:
   review:
     name: Review
     needs: [resolve, triage]
-    if: needs.triage.outputs.skipped == ''
+    if: ${{ !cancelled() && needs.triage.result == 'success' && needs.triage.outputs.skipped == '' }}
     runs-on: ubuntu-latest
     container:
       image: ${{ inputs.image }} # zizmor: ignore[unpinned-images]

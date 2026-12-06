@@ -9,7 +9,7 @@ import pytest
 from tests.builders import BASE_SHA, HEAD_SHA
 from tests.fakes import FakeCommandRunner
 from tiered_review.adapters.process import AsyncioCommandRunner, CompletedRun
-from tiered_review.adapters.secrets import GitleaksScanner, remove_sensitive_files
+from tiered_review.adapters.secrets import GitleaksScanner, build_argv, remove_sensitive_files
 from tiered_review.core.errors import (
     Dependency,
     MalformedResponseError,
@@ -238,3 +238,16 @@ async def test_gitleaks_finds_a_committed_key_that_the_pull_request_tries_to_hid
     result = await scanner.scan(tmp_path, base, head)
 
     assert result.leaks == (SecretLeak(path="settings.py", line=1, rule="aws-access-token"),)
+
+
+def test_a_relative_workdir_is_scanned_by_its_absolute_git_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # gitleaks runs inside the checkout, so a relative path would be joined onto itself.
+    monkeypatch.chdir(tmp_path)
+
+    argv = build_argv(
+        gitleaks_bin="gitleaks", workdir=Path("pull-request"), base_sha=BASE_SHA, head_sha=HEAD_SHA
+    )
+
+    assert str(tmp_path / "pull-request" / ".git") in argv
