@@ -31,7 +31,7 @@ The entrypoint is `tiered-review`, and it runs as the non-root user `reviewer` (
 Arguments go straight to `tiered-review`:
 
 ```bash
-docker run --rm ghcr.io/sissythem/tiered-review:0.1.4 --version
+docker run --rm ghcr.io/sissythem/tiered-review:0.1.5 --version
 ```
 
 To review a local checkout, mount it and pass the keys and tokens the command reads; [configuration](configuration.md) lists every variable. Run as your own user so git trusts the mounted repository, and give that user a writable `HOME` for Claude Code:
@@ -41,7 +41,7 @@ docker run --rm \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$PWD:/work" -w /work \
   -e ANTHROPIC_API_KEY \
-  ghcr.io/sissythem/tiered-review:0.1.4 \
+  ghcr.io/sissythem/tiered-review:0.1.5 \
   review --triage triage.json --workdir . --output review.json
 ```
 
@@ -49,7 +49,7 @@ docker run --rm \
 
 ```bash
 docker run --rm -v "$PWD:/work:ro" -w /work \
-  ghcr.io/sissythem/tiered-review:0.1.4 check-config --path src/auth/login.py
+  ghcr.io/sissythem/tiered-review:0.1.5 check-config --path src/auth/login.py
 ```
 
 ## In a GitHub Actions container job
@@ -60,7 +60,7 @@ The reusable workflow runs its `command`, `triage`, `review` and `post` jobs in 
 jobs:
   review:
     runs-on: ubuntu-latest
-    container: ghcr.io/sissythem/tiered-review:0.1.4
+    container: ghcr.io/sissythem/tiered-review:0.1.5
     steps:
       - run: tiered-review --version
 ```
@@ -76,13 +76,13 @@ Pin a version, or better a digest, rather than `latest`.
 Every published image carries an SBOM, a BuildKit provenance record, and, once the repository is public, a build provenance attestation signed through GitHub's OIDC identity (GitHub doesn't store attestations for private repositories on personal accounts). Check that an image was built by this repository's release workflow:
 
 ```bash
-gh attestation verify oci://ghcr.io/sissythem/tiered-review:0.1.4 --repo sissythem/tiered-review
+gh attestation verify oci://ghcr.io/sissythem/tiered-review:0.1.5 --repo sissythem/tiered-review
 ```
 
 The OCI labels name the source repository, the commit (`org.opencontainers.image.revision`), the version and the licence:
 
 ```bash
-docker inspect --format '{{json .Config.Labels}}' ghcr.io/sissythem/tiered-review:0.1.4
+docker inspect --format '{{json .Config.Labels}}' ghcr.io/sissythem/tiered-review:0.1.5
 ```
 
 ## Platforms

@@ -23,6 +23,7 @@ from tiered_review.core.findings import FindingsValidation, validate_findings
 from tiered_review.core.gates import evaluate_gates
 from tiered_review.core.incremental import PlanKind
 from tiered_review.core.injection import scan_for_injection
+from tiered_review.core.labels import apply_tier_label
 from tiered_review.core.models import (
     CheckConclusion,
     CheckReport,
@@ -53,10 +54,6 @@ NOT_ALLOWED_NOTE = "auto-merge is disabled in the repository settings"
 UNVERIFIED_APPROVAL = "previous approval could not be verified"
 UNVERIFIED_REVIEW = "previous review could not be verified"
 DISMISS_MESSAGE = "A new tiered-review run supersedes this approval."
-
-# The bot's own record of the tier. These must differ from FORCE_COMPLEX_LABEL, the human
-# override: were the bot to add that one, the next run would read it as a human forcing complex.
-TIER_LABELS = {Tier.SIMPLE: "tier:simple", Tier.COMPLEX: "tier:complex"}
 
 _CHECK_TITLES = {
     CheckConclusion.SUCCESS: "nothing blocks approval",
@@ -249,11 +246,7 @@ class PostService:
         return url, merge
 
     async def _label_tier(self, repository: str, number: int, tier: Tier) -> None:
-        # Both are set on every run, so a push that changes the tier also changes the label.
-        await self._labels.add_label(repository, number, label=TIER_LABELS[tier])
-        for other, label in TIER_LABELS.items():
-            if other is not tier:
-                await self._labels.remove_label(repository, number, label=label)
+        await apply_tier_label(self._labels, repository, number, tier)
 
     async def _merge(self, snapshot: PullRequestSnapshot) -> str:
         repository, number = snapshot.repository, snapshot.number

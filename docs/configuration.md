@@ -49,7 +49,7 @@ models:
 
 ## Labels
 
-From `comment` mode up, every run labels the pull request `tier:simple` or `tier:complex` and removes the other, so the label follows the tier after each push. The bot owns these two; skipped pull requests keep whatever they had. They are separate from `tiered-review:complex`, which a human adds to force the complex tier and which the bot never sets.
+From `comment` mode up, every run labels the pull request `tier:simple` or `tier:complex` and removes the other, so the label follows the tier after each push. The label appears right after triage, before the review finishes, and post confirms it. The bot owns these two; skipped pull requests keep whatever they had. They are separate from `tiered-review:complex`, which a human adds to force the complex tier and which the bot never sets.
 
 ## Checking a file
 
