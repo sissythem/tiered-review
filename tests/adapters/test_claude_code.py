@@ -1,5 +1,7 @@
+import base64
+import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
@@ -355,3 +357,42 @@ class TestRateLimits:
             await outcome(completed(result))
 
         assert type(caught.value) is UpstreamError
+
+
+class TestLeakedSecrets:
+    # Built at run time from a hash, so no key-shaped literal sits in the repository.
+    KEY = base64.b64encode(hashlib.sha512(b"reviewer fixture").digest()).decode()
+
+    def _environ(self) -> dict[str, str]:
+        return {**ENVIRON, "ANTHROPIC_API_KEY": self.KEY}
+
+    @pytest.mark.parametrize("how", ["plain", "reversed", "base64", "split"])
+    async def test_a_review_whose_output_carries_the_key_is_discarded(self, how: str) -> None:
+        leaks: dict[str, Callable[[str], str]] = {
+            "plain": lambda key: key,
+            "reversed": lambda key: key[::-1],
+            "base64": lambda key: base64.b64encode(key.encode()).decode(),
+            "split": lambda key: " ".join(key[i : i + 9] for i in range(0, len(key), 9)),
+        }
+        finding_json = {**FINDING_JSON, "message": f"look: {leaks[how](self.KEY)}"}
+        run = completed(envelope({"findings": [finding_json], "dimensions": []}))
+
+        with pytest.raises(UpstreamError, match="carried a secret") as caught:
+            await reviewer(FakeCommandRunner(run), self._environ()).review(request())
+
+        assert self.KEY not in str(caught.value)
+
+    async def test_a_failed_run_that_printed_the_key_does_not_repeat_it(self) -> None:
+        run = completed("", exit_code=1, stderr=f"auth failed for {self.KEY}")
+
+        with pytest.raises(UpstreamError, match="carried a secret") as caught:
+            await reviewer(FakeCommandRunner(run), self._environ()).review(request())
+
+        assert self.KEY not in str(caught.value)
+
+    async def test_a_clean_review_is_unaffected(self) -> None:
+        run = completed(envelope({"findings": [FINDING_JSON], "dimensions": []}))
+
+        reviewed = await reviewer(FakeCommandRunner(run), self._environ()).review(request())
+
+        assert reviewed.findings == (finding(),)

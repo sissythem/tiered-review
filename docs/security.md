@@ -30,6 +30,8 @@
 
 **Credentials are redacted before anything is posted.** `core/redaction.py` replaces credential-shaped strings (Anthropic, OpenAI and OpenRouter keys, GitHub tokens, AWS access keys, Slack tokens, private key blocks, JWTs) with `[redacted]` in every model-written title, body and suggestion (`render/inline.py`, `render/walkthrough.py`). A suggestion that held one is withheld entirely rather than posted half-redacted, because a human might commit it. Each pattern needs a vendor prefix or a fixed structure, so commit shas and other hex survive.
 
+**The key is looked for in what the agent prints.** Redaction recognises the shape of a key; `core/exfiltration.py` recognises the key the agent was actually given, whether it is plain, reversed, hex or base64, or broken up with punctuation and line breaks. The adapter checks everything the agent printed before reading it (`adapters/claude_code.py`), and a hit fails the review: the output is discarded, nothing is posted from it, and the error names no text from it.
+
 **Secrets are found before the model runs.** gitleaks scans the commits the pull request adds with its default rules only (`adapters/secrets.py`); the repository's `.gitleaks.toml`, `.gitleaksignore` and inline allow comments are ignored, because the pull request could edit them. A hit skips the review. `remove_sensitive_files` then deletes `.env` files, keys and credential files from the checkout as a second layer.
 
 **Config comes from the base branch.** `.github/tiered-review.yml` is read at the base commit (`core/triage.py`), so a pull request cannot change its own mode, rules or thresholds. Repository path rules add to the defaults and cannot remove them (`core/policy.py`).

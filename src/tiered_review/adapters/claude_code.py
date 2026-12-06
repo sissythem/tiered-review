@@ -17,6 +17,7 @@ from tiered_review.core.errors import (
     RateLimitedError,
     UpstreamError,
 )
+from tiered_review.core.exfiltration import contains_secret
 from tiered_review.core.models import (
     Dimension,
     Finding,
@@ -70,6 +71,8 @@ PERMISSION_MODE = "dontAsk"
 # out. The agent reads untrusted code and text, and anything in its environment could be
 # exfiltrated. The Anthropic key is the one secret it cannot run without.
 _INHERITED_VARIABLES = ("PATH", "ANTHROPIC_API_KEY")
+# The inherited variables whose values must never come back out of the agent.
+_SECRET_VARIABLES = ("ANTHROPIC_API_KEY",)
 _STDERR_TAIL = 500
 _REASON_LIMIT = 300
 # 429 is the API's rate limit and 529 its overload. Claude Code has already retried both by the
@@ -213,15 +216,28 @@ class ClaudeCodeReviewer:
             request=request,
         )
         with tempfile.TemporaryDirectory(prefix="tiered-review-home-") as home:
+            environment = build_environment(self._environ, request.snapshot, home=Path(home))
             run = await self._runner.run(
-                argv,
-                cwd=self._workdir,
-                env=build_environment(self._environ, request.snapshot, home=Path(home)),
-                timeout=self._timeout,
+                argv, cwd=self._workdir, env=environment, timeout=self._timeout
             )
+        _refuse_leaked_secrets(run, environment)
         envelope = _envelope(run)
         review = _review(envelope)
         return ReviewReport(findings=review.findings, model=model, cost_usd=envelope.total_cost_usd)
+
+
+def _refuse_leaked_secrets(run: CompletedRun, environment: Mapping[str, str]) -> None:
+    """Fail the review if anything the agent printed carries a secret it was given.
+
+    Checked before the output is read, so neither a finding nor an error message built from it
+    can carry the secret onwards. The error names no text from the output.
+    """
+    secrets = [environment[name] for name in _SECRET_VARIABLES if name in environment]
+    if contains_secret(f"{run.stdout}\n{run.stderr}", secrets):
+        raise UpstreamError(
+            Dependency.REVIEWER,
+            "the review output carried a secret it was given, so it was discarded",
+        )
 
 
 def _envelope(run: CompletedRun) -> _Envelope:
