@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-edi
 
 # The Claude Code CLI at the version the lockfile pins. With install scripts off the launcher is
 # never linked, so only the platform package's native binary is kept.
-FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS claude
+FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS claude
 ARG TARGETARCH
 WORKDIR /build
 COPY .github/claude-code/package.json .github/claude-code/package-lock.json ./
