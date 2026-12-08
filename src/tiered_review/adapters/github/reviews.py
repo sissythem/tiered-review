@@ -38,6 +38,9 @@ _REFUSALS = (
     ("clean status", AutoMergeResult.ALREADY_MERGEABLE),
     ("auto merge is not allowed", AutoMergeResult.NOT_ALLOWED),
 )
+# Disabling auto-merge on a pull request that has none is refused with "Can't disable auto-merge
+# for this pull request". The wanted state already holds, so it is the outcome, not a failure.
+_DISABLE_REFUSALS = (("disable auto merge for this pull request", AutoMergeResult.DISABLED),)
 
 
 class _Request(BaseModel):
@@ -178,7 +181,7 @@ class GitHubReviewWriter(GitHubWriter):
             response = await self._send(request, retry=False)
             result = _MutationResponse.model_validate_json(response.content)
         if result.errors:
-            return _refusal(result.errors)
+            return _refusal(result.errors, enabled=enabled)
         if result.data is None:
             raise MalformedResponseError(Dependency.GITHUB, "GraphQL answered without data")
         return AutoMergeResult.ENABLED if enabled else AutoMergeResult.DISABLED
@@ -210,12 +213,13 @@ class GitHubReviewWriter(GitHubWriter):
         )
 
 
-def _refusal(errors: tuple[_GraphQLError, ...]) -> AutoMergeResult:
+def _refusal(errors: tuple[_GraphQLError, ...], *, enabled: bool) -> AutoMergeResult:
     """Read a refusal GitHub states as an outcome; raise anything else."""
     messages = [error.message for error in errors]
+    refusals = _REFUSALS if enabled else _DISABLE_REFUSALS
     for message in messages:
         normalised = message.casefold().replace("-", " ")
-        for fragment, result in _REFUSALS:
+        for fragment, result in refusals:
             if fragment in normalised:
                 return result
     raise UpstreamError(Dependency.GITHUB, f"GraphQL errors: {'; '.join(messages)}")

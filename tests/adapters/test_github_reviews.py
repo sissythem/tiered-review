@@ -253,6 +253,17 @@ async def test_a_refusal_github_states_is_an_outcome_not_an_error(
     assert ("PUT", MERGE) not in script.calls()
 
 
+async def test_disabling_auto_merge_that_is_not_enabled_is_already_done(
+    script: Script, writer: GitHubReviewWriter
+):
+    script.routes = {
+        ("GET", PULL): [NODE],
+        ("POST", GRAPHQL): [graphql_errors("Can't disable auto-merge for this pull request.")],
+    }
+
+    assert await writer.set_automerge(REPOSITORY, 7, enabled=False) is AutoMergeResult.DISABLED
+
+
 async def test_any_other_graphql_error_raises(script: Script, writer: GitHubReviewWriter):
     script.routes = {
         ("GET", PULL): [NODE],
