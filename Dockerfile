@@ -5,7 +5,7 @@
 
 ARG GITLEAKS_VERSION=8.30.1
 
-FROM ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
 
 # The tool and its locked dependencies, installed into a venv at the path it keeps at runtime,
 # because the console scripts record that path in their shebangs.
@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-edi
 
 # The Claude Code CLI at the version the lockfile pins. With install scripts off the launcher is
 # never linked, so only the platform package's native binary is kept.
-FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS claude
+FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS claude
 ARG TARGETARCH
 WORKDIR /build
 COPY .github/claude-code/package.json .github/claude-code/package-lock.json ./
