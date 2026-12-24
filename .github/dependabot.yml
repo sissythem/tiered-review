@@ -11,6 +11,9 @@ updates:
         update-types: [minor, patch]
   - package-ecosystem: uv
     directory: /
+    # Indirect dependencies too, so the lockfile does not fall behind.
+    allow:
+      - dependency-type: all
     schedule:
       interval: daily
     cooldown:
