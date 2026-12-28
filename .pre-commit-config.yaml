@@ -24,7 +24,7 @@ repos:
       - id: zizmor
         args: [--offline]
   - repo: https://github.com/AleksaC/hadolint-py
-    rev: 8a53051b5623bd74fe751b7865ed9407f4d59911 # frozen: v2.16.1
+    rev: f20b0ce524894ab7e0a90cbe4ffe6f3b259eb751 # frozen: v2.17.0
     hooks:
       - id: hadolint
   - repo: local
