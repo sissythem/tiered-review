@@ -9,7 +9,7 @@ FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada
 
 # The tool and its locked dependencies, installed into a venv at the path it keeps at runtime,
 # because the console scripts record that path in their shebangs.
-FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS venv
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS venv
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-edi
 
 # The Claude Code CLI at the version the lockfile pins. With install scripts off the launcher is
 # never linked, so only the platform package's native binary is kept.
-FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS claude
+FROM node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS claude
 ARG TARGETARCH
 WORKDIR /build
 COPY .github/claude-code/package.json .github/claude-code/package-lock.json ./
@@ -50,11 +50,11 @@ ADD --checksum=sha256:e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570f
 # hadolint ignore=DL3006
 FROM gitleaks-${TARGETARCH} AS gitleaks-archive
 
-FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS gitleaks
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS gitleaks
 RUN --mount=from=gitleaks-archive,target=/archive \
     tar -xzf /archive/gitleaks.tar.gz -C /usr/local/bin gitleaks
 
-FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
+FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
 
 # The review diffs base...head with git. Debian's archive keeps one version per release, so
 # pinning it would break the build on the next security update.
